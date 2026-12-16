@@ -1,0 +1,3 @@
+[functions.slate-mcp]
+# MCP OAuth uses opaque per-member tokens, validated by the broker on every call.
+verify_jwt = false

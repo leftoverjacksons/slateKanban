@@ -1,0 +1,300 @@
+import { useEffect, useState } from 'react'
+import { Clock3, Copy, Plug, RotateCcw } from 'lucide-react'
+import {
+  clients,
+  isClient,
+  endpoint,
+  challengePattern,
+  type ClientId,
+} from '../supabase/functions/slate-mcp/clients'
+import { integration } from './cloud'
+import { Dialog } from './forms'
+import { type Board, type Task, validBoard, sameTask } from './model'
+import './integrations.css'
+
+interface Grant {
+  id: string
+  client: ClientId
+  write: boolean
+  expires: string
+}
+interface Change {
+  id: string
+  title: string
+  fields: string[] | null
+  action: string
+  before: Task | null
+  after: Task | null
+}
+interface Event {
+  revision: number
+  actor: string
+  origin: ClientId | 'slate'
+  changed_at: string
+  reason?: string
+  changes: Change[]
+}
+
+export function Consent({ name }: { name: string }) {
+  const request = new URLSearchParams(location.hash.slice('#connect?'.length))
+  const id = request.get('client'),
+    challenge = request.get('challenge') || ''
+  const [writable, allowWrites] = useState(false)
+  const [error, report] = useState('')
+  const [busy, wait] = useState(false)
+  if (!isClient(id) || !challengePattern.test(challenge) || window.self !== window.top)
+    return (
+      <div className="waiting-room">
+        <h2>Invalid connection request</h2>
+        <p>Start again from your assistant’s connector settings in a separate tab.</p>
+      </div>
+    )
+  const client = clients[id]
+  async function finish(allow: boolean) {
+    if (busy) return
+    wait(true)
+    const url = new URL(client.callback)
+    const state = request.get('state')
+    if (state) url.searchParams.set('state', state)
+    if (allow) {
+      try {
+        const { code } = await integration<{ code: string }>('authorize', {
+          client: id,
+          challenge,
+          write: writable,
+        })
+        url.searchParams.set('code', code)
+      } catch {
+        report('Approval failed. Please try again.')
+        wait(false)
+        return
+      }
+    } else url.searchParams.set('error', 'access_denied')
+    location.replace(url.href)
+  }
+  return (
+    <div className="consent-page">
+      <section className="consent">
+        <img width="38" alt="Slate" src={import.meta.env.BASE_URL + 'slate.svg'} />
+        <h2>Connect {client.name} to Slate?</h2>
+        <p>
+          Signed in as <strong>{name}</strong>. Only continue if you started this request in{' '}
+          {client.name}.
+        </p>
+        <h3>Read the whole team workspace</h3>
+        <p>
+          {client.name} can read people, projects, tasks, notes, source links and schedules across all
+          projects. Data returned to {client.name} is subject to its data policies.
+        </p>
+        {request.get('write') === '1' && (
+          <label className="edit-scope">
+            <input type="checkbox" checked={writable} onChange={(e) => allowWrites(e.target.checked)} />
+            <span>
+              Allow limited task edits
+              <small>
+                Create Inbox tasks for you, add notes and links to team tasks, edit your titles and
+                priorities, and suggest status changes. Suggestions need human review.
+              </small>
+            </span>
+          </label>
+        )}
+        <p>
+          No deletions, reassignments or schedule changes. Access expires after 30 days. You can revoke
+          it anytime under Connections.
+        </p>
+        {error && <p role="alert">{error}</p>}
+        <footer>
+          <button className="btn" disabled={busy} onClick={() => finish(false)}>
+            Cancel
+          </button>
+          <button disabled={busy} className="btn primary" onClick={() => finish(true)}>
+            {writable ? 'Allow limited edits' : 'Allow read only'}
+          </button>
+        </footer>
+      </section>
+    </div>
+  )
+}
+
+function reverse(board: Board, change: Change) {
+  const current = board.tasks.find((t) => t.id === change.id)
+  if (!current || !change.after || !sameTask(current, change.after)) return
+  const tasks = change.before
+    ? board.tasks.map((t) => (t.id === change.id ? change.before! : t))
+    : board.tasks.filter((t) => t.id !== change.id)
+  const result = { ...board, tasks }
+  if (validBoard(result)) return result
+}
+export function TeamPanel({
+  mode,
+  close,
+  board,
+  edit,
+  commit,
+  locked,
+}: {
+  mode: 'activity' | 'list'
+  close: () => void
+  board: Board
+  edit: (t: Task) => void
+  commit: (next: Board, text: string) => void
+  locked: boolean
+}) {
+  const [grants, setGrants] = useState<Grant[]>([])
+  const [log, setLog] = useState<Event[]>([])
+  const [pending, wait] = useState(true)
+  const [counter, refresh] = useState(0)
+  const [error, report] = useState('')
+  const [copied, copy] = useState(false)
+  const activity = mode === 'activity'
+  useEffect(() => {
+    let live = true
+    wait(true)
+    report('')
+    integration<Grant[] | Event[]>(mode)
+      .then((rows) => {
+        if (live) {
+          if (activity) setLog(rows as Event[])
+          else setGrants(rows as Grant[])
+        }
+      })
+      .catch(() => {
+        if (live) report('Unable to load this view.')
+      })
+      .finally(() => {
+        if (live) wait(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [activity, mode, counter, board, locked])
+  async function revoke(grant: Grant) {
+    if (!confirm('Disconnect this ' + clients[grant.client].name + ' connection?')) return
+    try {
+      await integration('revoke', { id: grant.id })
+      refresh(counter + 1)
+    } catch {
+      report('Could not disconnect. Try again.')
+    }
+  }
+  return (
+    <Dialog title={activity ? 'Team activity' : 'Connections'} wide close={close}>
+      {activity ? (
+        <p>
+          Last 100 saved revisions. Agent edits can be undone while the task is unchanged and the result
+          preserves all links.
+        </p>
+      ) : (
+        <>
+          <h3>Connect an AI assistant</h3>
+          <p>
+            Add this URL as a remote MCP connector in Claude or ChatGPT. Sign in to Slate and choose how
+            much access to give.
+          </p>
+          <div className="endpoint">
+            <input readOnly value={endpoint} aria-label="MCP URL" onFocus={(e) => e.target.select()} />
+            <button
+              className="btn"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(endpoint)
+                  copy(true)
+                } catch {
+                  report('Select the URL and copy it manually.')
+                }
+              }}
+            >
+              <Copy />
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+          <hr />
+          <h3>Your active connections</h3>
+        </>
+      )}
+      {error && (
+        <p role="alert">
+          {error}{' '}
+          <button className="link" onClick={() => refresh(counter + 1)}>
+            Reload
+          </button>
+        </p>
+      )}
+      {pending ? (
+        <p>Loading…</p>
+      ) : activity ? (
+        log.length ? (
+          log.map((e) => (
+            <div key={e.revision} className="event">
+              <header>
+                <Clock3 size={15} />
+                <strong>
+                  {e.actor}
+                  {e.origin !== 'slate' ? ' via ' + clients[e.origin].name : ''}
+                </strong>
+                <time>{new Date(e.changed_at).toLocaleString()}</time>
+              </header>
+              {e.reason && <p>{e.reason}</p>}
+              {!e.changes.length && <p>Updated the workspace or card order</p>}
+              {e.changes.map((c) => {
+                const task = board.tasks.find((t) => t.id === c.id)
+                const undo = c.after && !locked ? reverse(board, c) : undefined
+                return (
+                  <div key={c.id} className="event-row">
+                    <button
+                      disabled={!task}
+                      onClick={() => {
+                        if (task) edit(task)
+                      }}
+                    >
+                      {c.action} · {c.title}
+                      {c.fields && (
+                        <small>
+                          {c.fields
+                            .map((k) => (k === 'suggestedStatus' ? 'status suggestion' : k))
+                            .join(', ')}
+                        </small>
+                      )}
+                    </button>
+                    {undo && (
+                      <button
+                        className="link"
+                        onClick={() => {
+                          if (confirm('Undo this agent change to “' + c.title + '”?'))
+                            commit(undo, 'Agent edit undone')
+                        }}
+                      >
+                        <RotateCcw size={13} />
+                        Undo
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          ))
+        ) : (
+          !error && <p>No activity yet.</p>
+        )
+      ) : grants.length ? (
+        grants.map((g) => (
+          <div className="grant" key={g.id}>
+            <Plug size={18} />
+            <div>
+              <strong>{clients[g.client].name}</strong>
+              <small>
+                {g.write ? 'Limited edits' : 'Read only'} · Expires{' '}
+                {new Date(g.expires).toLocaleDateString()}
+              </small>
+            </div>
+            <button className="btn danger" onClick={() => revoke(g)}>
+              Disconnect
+            </button>
+          </div>
+        ))
+      ) : (
+        !error && <p>No assistants connected.</p>
+      )}
+    </Dialog>
+  )
+}

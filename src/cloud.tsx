@@ -225,3 +225,13 @@ export function Login({ close }: { close: () => void }) {
     </Dialog>
   )
 }
+
+export async function integration<T>(
+  op: 'list' | 'authorize' | 'activity' | 'revoke',
+  args: Record<string, unknown> = {},
+): Promise<T> {
+  const { data, error } = await client.rpc('slate_integrations', { op, args })
+  if (error || data === null)
+    throw new Error('Could not reach the workspace. Check your connection and try again.')
+  return data as T
+}

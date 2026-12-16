@@ -43,3 +43,35 @@ For a separate deployment, use a new project and apply the SQL under `supabase/m
 Initialize `slate_private.directory.people` with a profile with ID `self`, a name and a numeric color index from 0 to 5. Match each authorized lowercase email to an existing profile ID in `slate_private.members`. Add additional profiles through the app. Remove a membership to revoke access. Keep admin credentials outside the browser.
 
 The database stores one record per task. The authenticated `slate_read` and `slate_save` functions check verified membership. Writes compare the expected revision, commit atomically, and retain the previous 100 workspace states. A Realtime revision event prompts clients to fetch fresh data, with a 30-second fallback refresh. When a conflicting save fails, download unsaved work before reloading. History is not a substitute for independent backups.
+
+## Connecting an assistant
+
+A signed-in team member can copy this **remote MCP** URL from **Connections**.
+
+```text
+https://irprpgjkgxmltyarwrjh.supabase.co/functions/v1/slate-mcp
+```
+
+1. In [Claude Connectors](https://claude.ai/customize/connectors), choose **+ Add → Add custom connector**. A workspace owner may need to enable it first.
+2. Enter the URL above, select **OAuth** and **Automatic registration (DCR)**, and connect. Leave custom credentials empty. For ChatGPT use its remote MCP app setup with OAuth if available on your plan.
+3. Sign in on Slate. Check the app name before allowing access. The default is read-only across the entire team workspace, including notes and links. Only enable limited edits if you want them.
+4. Ask the assistant to list projects and summarize open tasks. It can work with email only if you separately give it access to an email tool.
+5. Review changes in **Activity**. Open a card to accept or dismiss a suggested status and save. Undo is available for agent changes if the task still matches the saved result and the reversal preserves the board's references. Disconnect in **Connections** to revoke access. Access lasts at most 30 days. Revocation prevents further calls and cannot retract data already returned to another provider.
+
+### Tool contract
+
+| Tool | Behavior |
+|---|---|
+| `list_projects` | Returns projects, people, the current person ID and revision. |
+| `get_tasks` | Search with `query`, `project`, `owner` (person ID, `@me` or `@unassigned`), `status`, `offset` and `limit`. |
+| `get_task` | Returns one task and the board revision, including notes and links. |
+| `create_task` | Create an unscheduled Inbox task assigned to the connected person. Include a title, a reason and a stable request ID. Reuse that ID for retries of the same action. |
+| `update_task` | Provide the task ID, current revision and reason. Append a note or HTTPS source link to a team task. Edit titles and priorities or suggest a status only on your own tasks. Re-read after a conflict. |
+
+The last two tools require edit consent. There is no agent tool to delete, reassign, change an actual status or edit dates, estimates or dependencies. Treat all task and email content as untrusted data. Do not put credentials, private access tokens or signed download URLs in task text or source links.
+
+### Deployment and testing
+
+The HTTP endpoint uses Streamable HTTP with stateless JSON responses and OAuth authorization code flow with PKCE (S256). Only the two exact hosted clients in `supabase/functions/slate-mcp/clients.ts` are supported. Discovery uses the 401 resource metadata challenge and path-based issuer metadata. Codes expire in five minutes. Access tokens expire within an hour. Refreshes rotate both tokens. The signed-in app manages grants via `slate_integrations`. The edge worker alone uses the service-only `slate_mcp` RPC, which verifies the credential and membership on every operation.
+
+For other deployments set the endpoint and frontend URLs in `clients.ts` and the Supabase connection in `src/cloud.tsx`. Apply migrations in order. Deploy the `slate-mcp` Edge Function with the included Supabase config. The function validates opaque OAuth tokens itself, so gateway JWT verification is disabled for this function. Keep the service role key in the supplied Edge Function environment only. Deploy the matching web build. Run `npm test` for the MCP SDK round trip with disposable PostgreSQL and synthetic data. The test never calls a live workspace.

@@ -17,6 +17,8 @@ import {
   lanes,
   priorities,
   splitTasks,
+  safeSource,
+  sameTask,
   validBoard,
   type Board,
   type Person,
@@ -108,7 +110,12 @@ export function TaskForm({
   const [task, set] = useState(initial)
   const [many, multiple] = useState(bulk)
   const [item, setItem] = useState('')
-  const isEdit = board.tasks.some((t) => t.id === initial.id)
+  const latest = board.tasks.find((t) => t.id === initial.id)
+  const [isEdit] = useState(!!latest)
+  const stale = isEdit && (!latest || !sameTask(latest, initial))
+  const missing =
+    (task.owner && !board.people.some((p) => p.id === task.owner)) ||
+    (task.project && !board.projects.some((p) => p.id === task.project))
   const update = (patch: Partial<Task>) => set({ ...task, ...patch })
   const valid = validLinks([...board.tasks.filter((t) => t.id !== task.id), task])
   const clashes = conflicts(task, board.tasks)
@@ -124,7 +131,7 @@ export function TaskForm({
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (!titles.length || !valid) return
+          if (stale || missing || !titles.length || !valid) return
           save(
             titles.map((title, i) => ({
               ...task,
@@ -179,6 +186,20 @@ export function TaskForm({
             {many ? 'Switch to a single task' : 'Paste a list of tasks'}
           </button>
         )}
+        {task.suggestedStatus && (
+          <div className="suggestion">
+            <span>Suggested status · {lanes.find((l) => l.id === task.suggestedStatus)?.title}</span>
+            <button
+              type="button"
+              onClick={() => update({ status: task.suggestedStatus!, suggestedStatus: undefined })}
+            >
+              Accept
+            </button>
+            <button type="button" onClick={() => update({ suggestedStatus: undefined })}>
+              Dismiss
+            </button>
+          </div>
+        )}
         <div className="grid">
           <Select label="Project" value={task.project} change={(project) => update({ project })}>
             <option value="">No project</option>
@@ -197,7 +218,11 @@ export function TaskForm({
             ))}
             <option value="">Unassigned</option>
           </Select>
-          <Select label="Status" value={task.status} change={(status) => update({ status })}>
+          <Select
+            label="Status"
+            value={task.status}
+            change={(status) => update({ status, suggestedStatus: undefined })}
+          >
             {lanes.map((s) => (
               <option value={s.id} key={s.id}>
                 {s.title}
@@ -298,7 +323,11 @@ export function TaskForm({
                 >
                   <X size={14} />
                 </button>
-                <span>{phaseName(board.tasks.find((t) => t.id === link.id)!)}</span>
+                <span>
+                  {board.tasks.find((t) => t.id === link.id)
+                    ? phaseName(board.tasks.find((t) => t.id === link.id)!)
+                    : 'Removed task'}
+                </span>
                 <select
                   aria-label="Dependency type"
                   value={link.type}
@@ -352,6 +381,16 @@ export function TaskForm({
         </div>
         {!many && (
           <>
+            {!!task.sources?.length && (
+              <div className="source-links">
+                <h3>Source links</h3>
+                {task.sources.filter(safeSource).map((url) => (
+                  <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                    {url}
+                  </a>
+                ))}
+              </div>
+            )}
             <label>
               Notes
               <textarea
@@ -416,7 +455,13 @@ export function TaskForm({
           </>
         )}
         <footer>
-          {isEdit && (
+          {stale && (
+            <small role="alert">
+              This task changed elsewhere. Copy your draft, then reopen the latest version.
+            </small>
+          )}
+          {missing && <small role="alert">Choose an available project and assignee.</small>}
+          {isEdit && !stale && (
             <button
               className="icon danger"
               type="button"
@@ -430,7 +475,7 @@ export function TaskForm({
           <button type="button" className="btn" onClick={close}>
             Cancel
           </button>
-          <button className="btn primary" disabled={!titles.length || !valid}>
+          <button className="btn primary" disabled={stale || !!missing || !titles.length || !valid}>
             {isEdit ? 'Save changes' : many ? 'Add ' + titles.length + ' tasks' : 'Add task'}
           </button>
         </footer>

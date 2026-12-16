@@ -1,3 +1,5 @@
+import { Consent, TeamPanel } from './Integrations'
+import { History, Plug } from 'lucide-react'
 import { Gantt, Workload } from './Planning'
 import { Login, useTeam, type CloudState } from './cloud'
 import { useEffect, useRef, useState } from 'react'
@@ -81,12 +83,16 @@ function Root() {
         </button>
       </div>
     )
+  if (cloud.team && location.hash.startsWith('#connect?')) {
+    return <Consent name={cloud.team.board.people.find((p) => p.id === cloud.team!.person)!.name} />
+  }
   return <App key={cloud.team?.person ? 'cloud' : 'local'} cloud={cloud} />
 }
 function App({ cloud }: { cloud: CloudState }) {
   const { team } = cloud
   const me = team?.person || localMe
   const personal: Scope = { type: 'person', id: me }
+  const [panel, setPanel] = useState<'activity' | 'list'>()
   const [login, setLogin] = useState(() => !team && new URLSearchParams(location.search).has('team'))
   const [view, changeView] = useState<'board' | 'list' | 'gantt' | 'workload'>(team ? 'gantt' : 'board')
   const list = view === 'list'
@@ -158,7 +164,7 @@ function App({ cloud }: { cloud: CloudState }) {
     if (team) {
       if (team.board !== board) {
         update(team.board)
-        open(undefined)
+        open((current) => (current?.type === 'task' ? current : undefined))
         notify({ text: 'Board updated by the team' })
         if (
           scope.type !== 'all' &&
@@ -364,6 +370,28 @@ function App({ cloud }: { cloud: CloudState }) {
           )}
         </nav>
         <div className="bottom">
+          {team && (
+            <>
+              <button
+                onClick={() => {
+                  drawer(false)
+                  setPanel('activity')
+                }}
+              >
+                <History />
+                Activity
+              </button>
+              <button
+                onClick={() => {
+                  drawer(false)
+                  setPanel('list')
+                }}
+              >
+                <Plug />
+                Connections
+              </button>
+            </>
+          )}
           {team ? (
             <button
               disabled={cloud.pending}
@@ -613,6 +641,22 @@ function App({ cloud }: { cloud: CloudState }) {
           />
         )}
       </main>
+      {team && panel && (
+        <TeamPanel
+          mode={panel}
+          board={board}
+          locked={cloud.pending || !!cloud.message}
+          close={() => setPanel(undefined)}
+          edit={(task) => {
+            setPanel(undefined)
+            open({ type: 'task', task, bulk: false })
+          }}
+          commit={(next, text) => {
+            setPanel(undefined)
+            commit(next, text)
+          }}
+        />
+      )}
       {modal?.type === 'task' && (
         <TaskForm
           viewer={me}

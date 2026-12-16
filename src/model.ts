@@ -17,6 +17,8 @@ export type Task = {
   order?: number
   links?: { id: string; type: 'FS' | 'SS' }[]
   baseline?: [string, string]
+  suggestedStatus?: string
+  sources?: string[]
   checklist: ChecklistItem[]
   cover: string
 }
@@ -63,7 +65,11 @@ export function moveTask(tasks: Task[], id: string, status: string, visible: Tas
   const next = lane[index]
   const previous = lane[index - 1]
   const at = next ? others.indexOf(next) : previous ? others.indexOf(previous) + 1 : 0
-  others.splice(at, 0, { ...task, status })
+  others.splice(at, 0, {
+    ...task,
+    status,
+    suggestedStatus: task.status === status ? task.suggestedStatus : undefined,
+  })
   return others
 }
 
@@ -122,6 +128,16 @@ export function removeSamples(board: Board) {
   }
 }
 
+export function safeSource(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.startsWith('https://')) return false
+  try {
+    const url = new URL(value)
+    return !url.username && !url.password && url.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 export function validBoard(value: unknown): value is Board {
   if (!value || typeof value !== 'object') return false
   const { tasks, projects, people } = value as Board
@@ -161,6 +177,8 @@ export function validBoard(value: unknown): value is Board {
         (t.hours === undefined || (Number.isFinite(t.hours) && t.hours >= 0)) &&
         (t.baseline === undefined ||
           (Array.isArray(t.baseline) && t.baseline.length === 2 && t.baseline.every(dateOK))) &&
+        (t.sources === undefined || (Array.isArray(t.sources) && t.sources.every(safeSource))) &&
+        (t.suggestedStatus === undefined || lanes.some((l) => l.id === t.suggestedStatus)) &&
         (t.links === undefined || Array.isArray(t.links)) &&
         (t.priority === '' || priorities.includes(t.priority)) &&
         (t.cover === '' || covers.includes(t.cover)) &&
@@ -171,4 +189,14 @@ export function validBoard(value: unknown): value is Board {
     ) &&
     validLinks(tasks)
   )
+}
+
+export function sameTask(a: Task, b: Task) {
+  const sorted = (t: Task) =>
+    JSON.stringify(t, (_, v) =>
+      v && typeof v === 'object' && !Array.isArray(v)
+        ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+        : v,
+    )
+  return sorted(a) === sorted(b)
 }

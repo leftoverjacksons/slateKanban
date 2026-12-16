@@ -95,6 +95,7 @@ function Card({ board, task, list, scope }: { board: Board; task: Task; list: bo
         <div className="task-title">
           {task.phase && <small className="phase">{task.phase}</small>}
           {task.title}
+          {task.suggestedStatus && <small className="blocked">Status suggestion · Review</small>}
           {!!waiting.length && (
             <small className="blocked" title={waiting.map((t) => t.title).join(', ')}>
               Waiting on {waiting.length} {waiting.length === 1 ? 'task' : 'tasks'}
