@@ -1,0 +1,118 @@
+import type { Task } from './model.ts'
+
+export const day = (date: string) => Date.parse(date + 'T00:00:00Z') / 86400000
+export const iso = (d: number) => new Date(d * 86400000).toISOString().slice(0, 10)
+export const monday = (d: number) => d - ((d + 3) % 7)
+export const label = (d: number, year = false) =>
+  new Date(d * 86400000).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+    day: 'numeric',
+    year: year ? 'numeric' : undefined,
+  })
+export const startOf = (t: Task) => t.start || t.due
+export const finishOf = (t: Task) => t.due || t.start || ''
+export const phaseName = (t: Task) => [t.phase, t.title].filter(Boolean).join(' / ')
+
+export function blockers(t: Task, tasks: Task[]) {
+  if (t.status === 'done') return []
+  return (t.links || []).flatMap((link) => {
+    const pred = tasks.find((other) => other.id === link.id)
+    return pred && pred.status !== 'done' && !(link.type === 'SS' && pred.status === 'doing')
+      ? [pred]
+      : []
+  })
+}
+export function conflicts(t: Task, tasks: Task[]) {
+  return (t.links || []).flatMap((link) => {
+    const pred = tasks.find((other) => other.id === link.id)
+    if (!pred || !startOf(t)) return []
+    const invalid = link.type === 'SS' ? startOf(pred) > startOf(t) : finishOf(pred) >= startOf(t)
+    return invalid ? [pred] : []
+  })
+}
+export function validLinks(tasks: Task[]) {
+  const lookup = new Map(tasks.map((t) => [t.id, t]))
+  const visiting = new Set<string>(),
+    finished = new Set<string>()
+  function visit(task: Task): boolean {
+    if (finished.has(task.id)) return true
+    if (visiting.has(task.id)) return false
+    visiting.add(task.id)
+    for (const link of task.links || []) {
+      const pred = lookup.get(link?.id)
+      if (!pred || !['FS', 'SS'].includes(link.type) || !visit(pred)) return false
+    }
+    visiting.delete(task.id)
+    finished.add(task.id)
+    return true
+  }
+  return tasks.every(visit)
+}
+
+export function moveDates(t: Task, delta: number): Task {
+  if (!startOf(t)) return t
+  return {
+    ...t,
+    start: t.start ? iso(day(t.start) + delta) : '',
+    due: t.due ? iso(day(t.due) + delta) : '',
+  }
+}
+
+// Effort is spread over weekdays. Entirely weekend jobs use the days scheduled.
+function weekdays(a: number, b: number) {
+  const count = Math.max(0, b - a + 1)
+  let n = Math.floor(count / 7) * 5
+  for (let i = 0; i < count % 7; i++) if ((a + i + 3) % 7 < 5) n++
+  return n
+}
+export function weekHours(t: Task, week: number) {
+  if (t.status === 'done' || !t.hours || !startOf(t)) return 0
+  const a = day(startOf(t)),
+    b = day(finishOf(t))
+  const from = Math.max(week, a),
+    to = Math.min(week + 6, b)
+  if (to < from) return 0
+  const days = weekdays(a, b)
+  return t.hours * (days ? weekdays(from, to) / days : (to - from + 1) / (b - a + 1))
+}
+
+export type Row = { key: string; name: string; depth: number; tasks: Task[]; task?: Task }
+export function outline(tasks: Task[], collapsed: Set<string>): Row[] {
+  const rows: Row[] = []
+  const tree = new Map<string, Row>()
+  for (const t of [...tasks].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity))) {
+    const parts = (t.phase || '')
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    let key = ''
+    parts.forEach((name, depth) => {
+      key += '/' + name
+      if (!tree.has(key)) tree.set(key, { key, name, depth, tasks: [] })
+      tree.get(key)!.tasks.push(t)
+    })
+    const path = key
+    if (!tree.has(path + '//'))
+      tree.set(path + '//', { key: path + '//', name: '', depth: 0, tasks: [] })
+    tree.get(path + '//')!.tasks.push(t)
+  }
+  function add(parent: string) {
+    for (const row of tree.values()) {
+      if (row.key.endsWith('//') || row.key.slice(0, row.key.lastIndexOf('/')) !== parent) continue
+      rows.push(row)
+      if (!collapsed.has(row.key)) add(row.key)
+    }
+    for (const task of tree.get(parent + '//')?.tasks || []) {
+      rows.push({
+        key: task.id,
+        name: task.title,
+        depth: parent.split('/').length - 1,
+        tasks: [task],
+        task,
+      })
+    }
+  }
+  add('')
+  return rows
+}

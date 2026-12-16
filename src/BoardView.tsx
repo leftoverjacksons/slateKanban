@@ -1,3 +1,4 @@
+import { blockers, conflicts } from './schedule'
 import {
   CalendarDays,
   CircleCheck,
@@ -64,11 +65,18 @@ function Card({ board, task, list, scope }: { board: Board; task: Task; list: bo
   const done = task.status === 'done'
   const { due, checklist } = task
   const count = checklist.filter((item) => item.done).length
+  const waiting = blockers(task, board.tasks)
+  const issues = conflicts(task, board.tasks)
   const urgent = due && !done && due <= localDate()
   return (
     <>
       {!list && task.cover && (
-        <img className="cover" draggable={false} src={import.meta.env.BASE_URL + task.cover + '.svg'} alt="" />
+        <img
+          className="cover"
+          draggable={false}
+          src={import.meta.env.BASE_URL + task.cover + '.svg'}
+          alt=""
+        />
       )}
       <div className="card-content">
         <div className="card-labels">
@@ -84,7 +92,16 @@ function Card({ board, task, list, scope }: { board: Board; task: Task; list: bo
           )}
           <Priority value={task.priority} />
         </div>
-        <div className="task-title">{task.title}</div>
+        <div className="task-title">
+          {task.phase && <small className="phase">{task.phase}</small>}
+          {task.title}
+          {!!waiting.length && (
+            <small className="blocked" title={waiting.map((t) => t.title).join(', ')}>
+              Waiting on {waiting.length} {waiting.length === 1 ? 'task' : 'tasks'}
+            </small>
+          )}
+          {!!issues.length && <small className="blocked risk">Date conflict</small>}
+        </div>
         {checklist.length > 0 && !list && (
           <div className={'progress ' + (count === checklist.length ? 'complete' : '')}>
             <ListChecks size={16} />

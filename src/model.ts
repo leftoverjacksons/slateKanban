@@ -1,4 +1,5 @@
-export type Person = { id: string; name: string; color: number }
+import { validLinks } from './schedule.ts'
+export type Person = { id: string; name: string; color: number; capacity?: number }
 export type Project = { id: string; name: string; color: number }
 export type ChecklistItem = { text: string; done: boolean }
 export type Task = {
@@ -10,6 +11,12 @@ export type Task = {
   status: string
   priority: 'High' | 'Medium' | 'Low' | ''
   due: string
+  start?: string
+  hours?: number
+  phase?: string
+  order?: number
+  links?: { id: string; type: 'FS' | 'SS' }[]
+  baseline?: [string, string]
   checklist: ChecklistItem[]
   cover: string
 }
@@ -101,7 +108,9 @@ export function splitTasks(text: string) {
 }
 
 export function removeSamples(board: Board) {
-  const tasks = board.tasks.filter((t) => !t.id.startsWith('example-'))
+  const tasks = board.tasks
+    .filter((t) => !t.id.startsWith('example-'))
+    .map((t) => (t.links ? { ...t, links: t.links.filter((l) => !l.id.startsWith('example-')) } : t))
   return {
     tasks,
     projects: board.projects.filter(
@@ -132,18 +141,34 @@ export function validBoard(value: unknown): value is Board {
     )
   )
     return false
-  return tasks.every(
-    (t) =>
-      [t.title, t.notes, t.due, t.project, t.owner].every((v) => typeof v === 'string') &&
-      (t.project === '' || projects.some((p) => p.id === t.project)) &&
-      (t.owner === '' || people.some((p) => p.id === t.owner)) &&
-      lanes.some((l) => l.id === t.status) &&
-      (!t.due || /^\d{4}-\d{2}-\d{2}$/.test(t.due)) &&
-      (t.priority === '' || priorities.includes(t.priority)) &&
-      (t.cover === '' || covers.includes(t.cover)) &&
-      Array.isArray(t.checklist) &&
-      t.checklist.every(
-        (item) => item && typeof item.text === 'string' && typeof item.done === 'boolean',
-      ),
+  const dateOK = (s: unknown) =>
+    typeof s === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+    Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0, 10) === s
+  return (
+    people.every((p) => p.capacity === undefined || (Number.isFinite(p.capacity) && p.capacity >= 0)) &&
+    tasks.every(
+      (t) =>
+        [t.title, t.notes, t.due, t.project, t.owner].every((v) => typeof v === 'string') &&
+        (t.project === '' || projects.some((p) => p.id === t.project)) &&
+        (t.owner === '' || people.some((p) => p.id === t.owner)) &&
+        lanes.some((l) => l.id === t.status) &&
+        (!t.due || dateOK(t.due)) &&
+        (t.start === undefined || t.start === '' || (dateOK(t.start) && (!t.due || t.start <= t.due))) &&
+        (t.phase === undefined || typeof t.phase === 'string') &&
+        (t.order === undefined || Number.isFinite(t.order)) &&
+        (t.hours === undefined || (Number.isFinite(t.hours) && t.hours >= 0)) &&
+        (t.baseline === undefined ||
+          (Array.isArray(t.baseline) && t.baseline.length === 2 && t.baseline.every(dateOK))) &&
+        (t.links === undefined || Array.isArray(t.links)) &&
+        (t.priority === '' || priorities.includes(t.priority)) &&
+        (t.cover === '' || covers.includes(t.cover)) &&
+        Array.isArray(t.checklist) &&
+        t.checklist.every(
+          (item) => item && typeof item.text === 'string' && typeof item.done === 'boolean',
+        ),
+    ) &&
+    validLinks(tasks)
   )
 }

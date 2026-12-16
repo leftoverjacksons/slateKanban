@@ -1,3 +1,4 @@
+import { conflicts, phaseName, validLinks } from './schedule'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Check,
@@ -14,7 +15,6 @@ import {
   colors,
   covers,
   lanes,
-  me,
   priorities,
   splitTasks,
   validBoard,
@@ -89,6 +89,7 @@ export function Select({
 }
 
 export function TaskForm({
+  viewer: me,
   initial,
   bulk,
   board,
@@ -96,6 +97,7 @@ export function TaskForm({
   save,
   remove,
 }: {
+  viewer: string
   initial: Task
   bulk: boolean
   board: Board
@@ -108,6 +110,8 @@ export function TaskForm({
   const [item, setItem] = useState('')
   const isEdit = board.tasks.some((t) => t.id === initial.id)
   const update = (patch: Partial<Task>) => set({ ...task, ...patch })
+  const valid = validLinks([...board.tasks.filter((t) => t.id !== task.id), task])
+  const clashes = conflicts(task, board.tasks)
   const titles = many ? splitTasks(task.title) : [task.title.trim()].filter(Boolean)
   const checklist = () =>
     item.trim() ? [...task.checklist, { text: item.trim(), done: false }] : task.checklist
@@ -120,7 +124,7 @@ export function TaskForm({
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (!titles.length) return
+          if (!titles.length || !valid) return
           save(
             titles.map((title, i) => ({
               ...task,
@@ -211,9 +215,118 @@ export function TaskForm({
             ))}
           </Select>
           <label>
-            Due date
-            <input type="date" value={task.due} onChange={(e) => update({ due: e.target.value })} />
+            Start date
+            <input
+              type="date"
+              min="1000-01-01"
+              max="9999-12-31"
+              value={task.start || ''}
+              onChange={(e) => update({ start: e.target.value })}
+            />
           </label>
+          <label>
+            Due date
+            <input
+              type="date"
+              max="9999-12-31"
+              min={task.start || '1000-01-01'}
+              value={task.due}
+              onChange={(e) => update({ due: e.target.value })}
+            />
+          </label>
+          <label>
+            Hands-on hours
+            <input
+              type="number"
+              min="0"
+              step="any"
+              placeholder="Unestimated"
+              value={task.hours ?? ''}
+              onChange={(e) =>
+                update({ hours: e.target.value === '' ? undefined : Number(e.target.value) })
+              }
+            />
+          </label>
+          <label>
+            Phase / Subphase
+            <input
+              list="phases"
+              value={task.phase || ''}
+              placeholder="Optional"
+              onChange={(e) => update({ phase: e.target.value })}
+            />
+            <datalist id="phases">
+              {Array.from(
+                new Set(
+                  board.tasks.filter((t) => t.project === task.project && t.phase).map((t) => t.phase),
+                ),
+              ).map((v) => (
+                <option key={v} value={v} />
+              ))}
+            </datalist>
+          </label>
+        </div>
+        {task.baseline && <small>Original dates · {task.baseline.join(' – ')}</small>}
+        {!many && (
+          <div className="deps">
+            <Select
+              label="Dependencies"
+              value=""
+              change={(id) => {
+                if (id) update({ links: [...(task.links || []), { id, type: 'FS' }] })
+              }}
+            >
+              <option value="">Add a predecessor…</option>
+              {board.tasks
+                .filter((t) => t.id !== task.id && !task.links?.some((l) => l.id === t.id))
+                .map((t) => (
+                  <option value={t.id} key={t.id}>
+                    {t.project !== task.project
+                      ? (board.projects.find((p) => p.id === t.project)?.name || 'No project') + ' · '
+                      : ''}
+                    {phaseName(t)}
+                  </option>
+                ))}
+            </Select>
+            {task.links?.map((link) => (
+              <div className="row" key={link.id}>
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label="Remove dependency"
+                  onClick={() => update({ links: task.links?.filter((l) => l !== link) })}
+                >
+                  <X size={14} />
+                </button>
+                <span>{phaseName(board.tasks.find((t) => t.id === link.id)!)}</span>
+                <select
+                  aria-label="Dependency type"
+                  value={link.type}
+                  onChange={(e) =>
+                    update({
+                      links: task.links?.map((l) =>
+                        l === link ? { ...l, type: e.target.value === 'SS' ? 'SS' : 'FS' } : l,
+                      ),
+                    })
+                  }
+                >
+                  <option value="FS">Finish → Start</option>
+                  <option value="SS">Start → Start</option>
+                </select>
+              </div>
+            ))}
+            {!valid && (
+              <p role="alert">This would create a dependency cycle. Remove the circular link to save.</p>
+            )}
+            {!!clashes.length && (
+              <p role="alert">
+                Check the dates against {clashes.map((t) => t.title).join(', ')}. Saving will leave the
+                other tasks in place.
+              </p>
+            )}
+          </div>
+        )}
+        <div className="grid">
           {!many && (
             <div className="cover-field">
               Cover
@@ -226,7 +339,11 @@ export function TaskForm({
                     type="button"
                     onClick={() => update({ cover: c })}
                   >
-                    {c ? <img alt="" src={import.meta.env.BASE_URL + c + '.svg'} /> : <ImageOff size={15} />}
+                    {c ? (
+                      <img alt="" src={import.meta.env.BASE_URL + c + '.svg'} />
+                    ) : (
+                      <ImageOff size={15} />
+                    )}
                   </button>
                 ))}
               </div>
@@ -313,7 +430,7 @@ export function TaskForm({
           <button type="button" className="btn" onClick={close}>
             Cancel
           </button>
-          <button className="btn primary" disabled={!titles.length}>
+          <button className="btn primary" disabled={!titles.length || !valid}>
             {isEdit ? 'Save changes' : many ? 'Add ' + titles.length + ' tasks' : 'Add task'}
           </button>
         </footer>
@@ -323,6 +440,8 @@ export function TaskForm({
 }
 
 export function EntityForm({
+  viewer: me,
+  shared,
   initial,
   kind,
   exists,
@@ -330,6 +449,8 @@ export function EntityForm({
   save,
   remove,
 }: {
+  viewer: string
+  shared: boolean
   initial: Person
   kind: 'person' | 'project'
   exists: boolean
@@ -374,6 +495,25 @@ export function EntityForm({
               onChange={(e) => set({ ...entity, name: e.target.value })}
             />
           </label>
+          {kind === 'person' && (
+            <label>
+              Capacity per week (hours)
+              <input
+                type="number"
+                min="0"
+                max="168"
+                step="any"
+                placeholder="40"
+                value={entity.capacity ?? ''}
+                onChange={(e) =>
+                  set({
+                    ...entity,
+                    capacity: e.target.value === '' ? undefined : Number(e.target.value),
+                  })
+                }
+              />
+            </label>
+          )}
           <div className="swatches">
             {colors.map((c, i) => (
               <button
@@ -389,10 +529,14 @@ export function EntityForm({
             ))}
           </div>
           {kind === 'person' && !profile && (
-            <p>Teammates are local profiles for assigning work. No invitation will be sent.</p>
+            <p>
+              {shared
+                ? 'Adding an assignment profile does not grant sign-in access.'
+                : 'Teammates are local profiles for assigning work. No invitation will be sent.'}
+            </p>
           )}
           <footer>
-            {exists && !profile && (
+            {exists && !profile && !(shared && kind === 'person') && (
               <button
                 type="button"
                 className="icon danger"
@@ -416,12 +560,14 @@ export function EntityForm({
 }
 
 export function Settings({
+  shared,
   board,
   restore,
   clear,
   close,
 }: {
   board: Board
+  shared: boolean
   restore: (b: Board) => void
   clear: () => void
   close: () => void
@@ -440,20 +586,31 @@ export function Settings({
   }
   return (
     <Dialog title="Workspace settings" close={close}>
-      <h3>Local workspace</h3>
-      <p>
-        This browser saves your board locally. Each person who opens Slate has a separate board.
-        Download a backup before clearing site data or switching devices or sites.
-      </p>
+      {shared ? (
+        <>
+          <h3>Private team workspace</h3>
+          <p>Changes sync to Supabase. Backups include your entire team board. Keep them private.</p>
+        </>
+      ) : (
+        <>
+          <h3>Local workspace</h3>
+          <p>
+            This browser saves your board locally. Each person who opens Slate has a separate board.
+            Download a backup before clearing site data or switching devices or sites.
+          </p>
+        </>
+      )}
       <div className="row">
         <button className="btn" onClick={download}>
           <Download />
           Download backup
         </button>
-        <button className="btn" onClick={() => file.current?.click()}>
-          <Upload />
-          Restore
-        </button>
+        {!shared && (
+          <button className="btn" onClick={() => file.current?.click()}>
+            <Upload />
+            Restore
+          </button>
+        )}
       </div>
       <input
         hidden

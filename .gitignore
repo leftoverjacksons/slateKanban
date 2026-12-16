@@ -4,3 +4,5 @@ dist/
 *.local
 *.sqlite*
 slate-backup*.json
+
+supabase/.temp/
