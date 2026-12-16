@@ -142,3 +142,127 @@ test('MCP client with isolated PostgreSQL: consent, scoped edits, history, expir
   await db.exec('delete from slate_private.members')
   assert.equal(await rpc('refresh', { client: 'claude' }, readOnly.refresh_token), null)
 })
+
+test('Gantt scheduling checks current grant, revision, dates and linked tasks on every call', async (t) => {
+  const { db, rpc } = await setup()
+  t.after(() => db.close())
+  const own = {
+    id: 'mine',
+    title: 'Assembly',
+    owner: 'self',
+    status: 'todo',
+    project: 'build',
+    start: '2028-02-25',
+    due: '2028-02-27',
+    baseline: ['2028-02-25', '2028-02-27'],
+    hours: 12,
+  }
+  const next = {
+    id: 'next',
+    title: 'Test',
+    owner: '',
+    status: 'todo',
+    project: 'build',
+    start: '2028-02-28',
+    due: '2028-03-01',
+    links: [{ id: 'mine', type: 'FS' }],
+  }
+  const other = { ...next, id: 'other', owner: 'someone', links: [{ id: 'mine', type: 'SS' }] }
+  for (const task of [own, next, other])
+    await db.query('insert into slate_private.tasks values($1,1,$2)', [task.id, JSON.stringify(task)])
+  const clientInfo = { client: 'chatgpt', challenge: 'a'.repeat(43) }
+  const grant = async (write, schedule) => {
+    const { code } = await rpc('authorize', { ...clientInfo, write, schedule })
+    return rpc('exchange', clientInfo, code)
+  }
+  await assert.rejects(grant(false, 'team'))
+  const readOnly = await grant(false)
+  const readId = (await rpc('list'))[0].id
+  await assert.rejects(rpc('set_schedule', { id: readId, schedule: 'team' }))
+  const writable = await grant(true)
+  const { id, schedule } = (await rpc('list')).find((g) => g.write)
+  assert.equal(schedule, 'off')
+  const scope = async (schedule) => rpc('set_schedule', { id, schedule })
+  const serve = handler((op, secret, args) => rpc(op, args, secret))
+  const client = new Client({ name: 'Schedule test', version: '1' })
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(endpoint), {
+      fetch: async (url, init) => serve(new Request(url, init)),
+      requestInit: { headers: { Authorization: 'Bearer ' + writable.access_token } },
+    }),
+  )
+  t.after(() => client.close())
+  const tool = 'reschedule_task'
+  const find = async () => (await client.listTools()).tools.find((t) => t.name === tool)
+  const call = async (args) =>
+    JSON.parse((await client.callTool({ name: tool, arguments: args })).content[0].text)
+  const patch = { id: own.id, revision: 0, reason: 'Supplier delay', due: '2028-02-29' }
+  assert.equal(await find(), undefined)
+  await assert.rejects(call(patch))
+  await assert.rejects(rpc(tool, patch, writable.access_token))
+  await assert.rejects(rpc(tool, patch, readOnly.access_token))
+  await assert.rejects(scope('invalid'))
+  await scope('mine')
+  assert.match((await find()).description, /assigned/)
+  for (const id of [next.id, other.id]) assert.match((await call({ ...patch, id })).error, /assigned/)
+  for (const invalid of [
+    { due: '2027-02-29' },
+    { due: '2028-04-31' },
+    { due: '03/01/28' },
+    { due: null },
+    { due: undefined },
+    { due: '2028-02-29', start: '2028-03-01' },
+    { owner: 'self' },
+    { baseline: [] },
+    { hours: 2 },
+    { reason: '   ' },
+  ]) {
+    const args = { ...patch, ...invalid }
+    await assert.rejects(call(args))
+    assert.ok((await rpc(tool, args, writable.access_token)).error)
+  }
+  assert.match((await call({ ...patch, due: '2028-02-21' })).error, /Start/)
+  assert.equal((await rpc('activity')).length, 0)
+  const result = await call(patch)
+  assert.deepEqual(result.task, { ...own, due: patch.due })
+  assert.equal(result.revision, 1)
+  assert.deepEqual(result.dependency_conflicts, [{ predecessor: 'mine', successor: 'next', type: 'FS' }])
+  assert.match((await call(patch)).error, /Board changed/)
+  assert.equal((await call({ ...patch, revision: 1 })).unchanged, true)
+  const [event] = await rpc('activity')
+  assert.deepEqual(event.changes[0].before, own)
+  assert.deepEqual(event.changes[0].after, result.task)
+  assert.equal(event.reason, patch.reason)
+  assert.equal(event.origin, 'chatgpt')
+  const moved = await call({ ...patch, revision: 1, start: '2028-03-02', due: '2028-03-02' })
+  assert.deepEqual(moved.dependency_conflicts.map((c) => c.type).sort(), ['FS', 'SS'])
+  const board = await rpc('read', {}, writable.access_token)
+  assert.deepEqual(
+    board.tasks.find((t) => t.id === next.id),
+    next,
+  )
+  await scope('team')
+  const fixed = await call({
+    ...patch,
+    id: next.id,
+    revision: 2,
+    start: '2028-03-03',
+    due: '2028-03-04',
+  })
+  assert.deepEqual(fixed.dependency_conflicts, [])
+  assert.deepEqual(fixed.task.links, next.links)
+  const startOnly = await call({
+    id: other.id,
+    reason: 'Align test start',
+    revision: 3,
+    start: '2028-02-27',
+  })
+  assert.equal(startOnly.task.due, other.due)
+  assert.equal(startOnly.dependency_conflicts[0].type, 'SS')
+  await scope('off')
+  assert.equal(await find(), undefined)
+  await assert.rejects(call({ ...patch, revision: 4 }))
+  const initial = await grant(true, 'mine')
+  const refreshed = await rpc('refresh', { client: 'chatgpt' }, initial.refresh_token)
+  assert.equal((await rpc('check', {}, refreshed.access_token)).schedule, 'mine')
+})

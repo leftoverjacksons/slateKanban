@@ -12,10 +12,38 @@ import { Dialog } from './forms'
 import { type Board, type Task, validBoard, sameTask } from './model'
 import './integrations.css'
 
+type ScheduleAccess = 'off' | 'mine' | 'team'
+
+function ScheduleControl({
+  value,
+  change,
+  disabled,
+}: {
+  value: ScheduleAccess
+  change: (access: ScheduleAccess) => void
+  disabled?: boolean
+}) {
+  return (
+    <label className="schedule-access">
+      Allow Gantt date changes
+      <select
+        disabled={disabled}
+        value={value}
+        onChange={(e) => change(e.target.value as ScheduleAccess)}
+      >
+        <option value="off">Off</option>
+        <option value="mine">Only tasks assigned to me</option>
+        <option value="team">All team tasks, including unassigned</option>
+      </select>
+    </label>
+  )
+}
+
 interface Grant {
   id: string
   client: ClientId
   write: boolean
+  schedule: ScheduleAccess
   expires: string
 }
 interface Change {
@@ -39,6 +67,7 @@ export function Consent({ name }: { name?: string }) {
   const request = new URLSearchParams(location.hash.slice('#connect?'.length))
   const id = request.get('client'),
     challenge = request.get('challenge') || ''
+  const [schedule, setSchedule] = useState<ScheduleAccess>('off')
   const [writable, allowWrites] = useState(false)
   const [error, report] = useState('')
   const [busy, wait] = useState(false)
@@ -62,6 +91,7 @@ export function Consent({ name }: { name?: string }) {
           client: id,
           challenge,
           write: writable,
+          schedule: writable ? schedule : 'off',
         })
         url.searchParams.set('code', code)
       } catch {
@@ -99,8 +129,9 @@ export function Consent({ name }: { name?: string }) {
             </span>
           </label>
         )}
+        {writable && <ScheduleControl value={schedule} change={setSchedule} disabled={busy} />}
         <p>
-          No deletions, reassignments or schedule changes. Access expires after 30 days. You can revoke
+          No deletions, reassignments or dependency changes. Access expires after 30 days. You can revoke
           it anytime under Connections.
         </p>
         {error && <p role="alert">{error}</p>}
@@ -109,7 +140,11 @@ export function Consent({ name }: { name?: string }) {
             Cancel
           </button>
           <button disabled={busy} className="btn primary" onClick={() => finish(true)}>
-            {writable ? 'Allow limited edits' : 'Allow read only'}
+            {!writable
+              ? 'Allow read only'
+              : schedule === 'off'
+                ? 'Allow limited edits'
+                : 'Allow edits and scheduling'}
           </button>
         </footer>
       </section>
@@ -169,6 +204,19 @@ export function TeamPanel({
       live = false
     }
   }, [activity, mode, counter, board, locked])
+  const [changing, setChanging] = useState(false)
+  async function changeSchedule(grant: Grant, schedule: ScheduleAccess) {
+    setChanging(true)
+    report('')
+    try {
+      await integration('set_schedule', { id: grant.id, schedule })
+      refresh((n) => n + 1)
+    } catch {
+      report('Could not change scheduling access. Reload and try again.')
+    } finally {
+      setChanging(false)
+    }
+  }
   async function revoke(grant: Grant) {
     if (!confirm('Disconnect this ' + clients[grant.client].name + ' connection?')) return
     try {
@@ -252,7 +300,13 @@ export function TeamPanel({
                       {c.fields && (
                         <small>
                           {c.fields
-                            .map((k) => (k === 'suggestedStatus' ? 'status suggestion' : k))
+                            .map((k) => {
+                              if ((k === 'start' || k === 'due') && c.before && c.after)
+                                return (
+                                  k + ' ' + (c.before[k] || 'unset') + ' → ' + (c.after[k] || 'unset')
+                                )
+                              return k === 'suggestedStatus' ? 'status suggestion' : k
+                            })
                             .join(', ')}
                         </small>
                       )}
@@ -288,9 +342,16 @@ export function TeamPanel({
                 {new Date(g.expires).toLocaleDateString()}
               </small>
             </div>
-            <button className="btn danger" onClick={() => revoke(g)}>
+            <button disabled={changing} className="btn danger" onClick={() => revoke(g)}>
               Disconnect
             </button>
+            {g.write && (
+              <ScheduleControl
+                value={g.schedule}
+                disabled={changing}
+                change={(v) => changeSchedule(g, v)}
+              />
+            )}
           </div>
         ))
       ) : (

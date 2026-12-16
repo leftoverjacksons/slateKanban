@@ -25,6 +25,13 @@
 .consent h3 {
   margin-top: 22px;
 }
+.schedule-access {
+  width: 100%;
+  margin-top: 10px;
+}
+.schedule-access select {
+  text-overflow: ellipsis;
+}
 .edit-scope {
   display: flex;
   flex-direction: row;

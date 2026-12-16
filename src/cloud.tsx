@@ -288,7 +288,7 @@ export function Login({ assistant, cancel }: { assistant?: string; cancel?: () =
 }
 
 export async function integration<T>(
-  op: 'list' | 'authorize' | 'activity' | 'revoke',
+  op: 'list' | 'authorize' | 'activity' | 'revoke' | 'set_schedule',
   args: Record<string, unknown> = {},
 ): Promise<T> {
   const { data, error } = await client.rpc('slate_integrations', { op, args })

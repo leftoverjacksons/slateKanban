@@ -41,7 +41,7 @@ function tool(
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
     annotations: {
       readOnlyHint: !write,
-      destructiveHint: false,
+      destructiveHint: name === 'reschedule_task',
       openWorldHint: false,
       idempotentHint: name !== 'update_task',
     },
@@ -86,7 +86,7 @@ export const tools = [
   ),
   tool(
     'update_task',
-    'Append a note or source link. On your own tasks you may also edit title, priority, or suggest a status for human review. Never changes actual status, dates, owners or dependencies. Read the latest task before editing.',
+    'Append a note or source link. On your own tasks you may also edit title, priority, or suggest a status for human review. For dates use reschedule_task if enabled. Cannot change actual status, owners or dependencies. Read the latest task before editing.',
     {
       id,
       revision: int('Exact board revision returned by get_task'),
@@ -95,6 +95,19 @@ export const tools = [
       title: text('Updated task title'),
       priority: text('Updated priority', 6, ['High', 'Medium', 'Low']),
       suggest_status: status,
+      reason,
+    },
+    ['id', 'revision', 'reason'],
+    true,
+  ),
+  tool(
+    'reschedule_task',
+    'Change one task’s Gantt start or due date when requested by the user. First call get_task. Omitted dates stay unchanged. Supply both dates to move the entire bar. Report dependency_conflicts to the user. Linked tasks never move automatically. Re-read after conflicts.',
+    {
+      id,
+      revision: int('Exact board revision from get_task'),
+      start: text('New inclusive start date (YYYY-MM-DD)', 10),
+      due: text('New inclusive due date (YYYY-MM-DD)', 10),
       reason,
     },
     ['id', 'revision', 'reason'],
@@ -122,6 +135,20 @@ export function validate(name: string, values: unknown): string | undefined {
       return 'Invalid ' + key
   }
   const args = values as Args
+  if (name === 'reschedule_task') {
+    if (!args.start && !args.due) return 'Specify a start date, a due date, or both.'
+    for (const date of [args.start, args.due]) {
+      if (typeof date !== 'string') continue
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        date.startsWith('0000') ||
+        !Number.isFinite(Date.parse(date)) ||
+        new Date(date).toISOString().slice(0, 10) !== date
+      )
+        return 'Use a real calendar date in YYYY-MM-DD format.'
+    }
+    if (args.start && args.due && args.start > args.due) return 'Start cannot follow due.'
+  }
   if (typeof args.request_id === 'string' && args.request_id.trim().length < 8)
     return 'Use a stable request_id of at least 8 characters.'
   if (typeof args.source_url === 'string') {
