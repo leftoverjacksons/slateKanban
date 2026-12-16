@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 220">
+<defs>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".5" numOctaves="3"/></filter>
+<pattern id="lines" patternUnits="userSpaceOnUse" width="13" height="13" patternTransform="rotate(35)"><path stroke="#292762" stroke-width="4" d="M5 0v13"/></pattern>
+</defs>
+<path fill="#ffdfbd" d="M0 0h600v220H0z"/>
+<circle cx="48" cy="188" r="147" fill="#fa775c"/>
+<path fill="#6455dd" d="M0 0h173A173 173 0 0 1 0 173"/>
+<circle cx="219" cy="165" r="106" fill="#ffae41"/>
+<path fill="#292762" d="M340 220A149 149 0 0 1 191 71h149z"/>
+<path fill="#a49bf9" d="M340 220V-20H530A240 240 0 0 1 340 220"/>
+<path fill="#fa775c" d="M340 0h140a140 140 0 0 1-140 140z"/>
+<path fill="#ffefdf" d="M340 0v72h-72A72 72 0 0 1 340 0"/>
+<circle cx="589" cy="193" r="140" fill="url(#lines)"/>
+<path fill="#67bcb5" d="M592 220H461a131 131 0 0 1 131-131"/>
+<circle cx="127" cy="44" r="24" fill="#ffe8b9"/>
+<path fill="#ffb940" d="M600 0v100A100 100 0 0 1 500 0"/>
+<path opacity=".16" filter="url(#grain)" d="M0 0h600v220H0z"/>
+</svg>
