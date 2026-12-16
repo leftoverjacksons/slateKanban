@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { createClient, type Session } from '@supabase/supabase-js'
-import { Cloud } from 'lucide-react'
-import { Dialog } from './forms'
 import { validBoard, type Board } from './model'
 
 const client = createClient(
   'https://irprpgjkgxmltyarwrjh.supabase.co',
   'sb_publishable_BDys8mLKgJ8QhXT57ndGpQ_Quus6ne6',
   {
+    db: { timeout: 15000 },
+    global: {
+      fetch: (url, options) => {
+        if (!String(url).includes('/auth/v1/')) return fetch(url, options)
+        const timeout = AbortSignal.timeout(15000)
+        const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+        return fetch(url, { ...options, signal })
+      },
+    },
     auth: {
       flowType: 'pkce',
       storageKey: 'slate-team-auth',
@@ -34,8 +41,15 @@ export function useTeam(): CloudState {
   const [attempt, retry] = useState(0)
   const save = useRef<(board: Board) => void>(() => {})
   useEffect(() => {
-    const { data } = client.auth.onAuthStateChange((_event, s) => auth(s))
-    return () => data.subscription.unsubscribe()
+    const timer = setTimeout(() => warn('Session check timed out. Retry to reconnect.'), 18000)
+    const { data } = client.auth.onAuthStateChange((_event, s) => {
+      clearTimeout(timer)
+      auth(s)
+    })
+    return () => {
+      clearTimeout(timer)
+      data.subscription.unsubscribe()
+    }
   }, [])
   const user = session?.user.id
   useEffect(() => {
@@ -48,16 +62,23 @@ export function useTeam(): CloudState {
       saving = false,
       failed = false,
       queued: Board | undefined
+    let reading = false
     async function refresh() {
-      if (ended || saving || failed || document.hidden) return
+      if (ended || saving || failed || reading || (current && document.hidden)) return
       if (!navigator.onLine) {
         warn('Offline. Check your connection before editing.')
         return
       }
+      reading = true
       const { data, error } = await client.rpc('slate_read')
+      reading = false
       if (ended || saving || failed) return
       if (error) {
-        warn('Team refresh failed. Check your connection.')
+        warn(
+          current
+            ? 'Team refresh failed. Check your connection.'
+            : 'Signed in, but the workspace did not load. Check your connection and retry.',
+        )
         return
       }
       if (!data) {
@@ -115,6 +136,7 @@ export function useTeam(): CloudState {
       )
       .subscribe()
     const timer = setInterval(refresh, 30000)
+    document.addEventListener('visibilitychange', refresh)
     window.addEventListener('focus', refresh)
     window.addEventListener('online', refresh)
     function protect(e: BeforeUnloadEvent) {
@@ -128,6 +150,7 @@ export function useTeam(): CloudState {
       ended = true
       clearInterval(timer)
       void client.removeChannel(channel)
+      document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('focus', refresh)
       window.removeEventListener('online', refresh)
       window.removeEventListener('beforeunload', protect)
@@ -142,87 +165,125 @@ export function useTeam(): CloudState {
     loading: session === undefined || (!!user && !team),
     message,
     pending,
-    reload: () => retry((a) => a + 1),
+    reload: () => {
+      if (session === undefined) location.reload()
+      else retry((a) => a + 1)
+    },
   }
 }
 
-export function Login({ close }: { close: () => void }) {
-  const [first, setup] = useState(() => new URLSearchParams(location.search).has('activate'))
+export function Login({ assistant, cancel }: { assistant?: string; cancel?: () => void }) {
+  const [first, setup] = useState(
+    () => !assistant && new URLSearchParams(location.search).has('activate'),
+  )
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [message, report] = useState('')
   const [busy, setBusy] = useState(false)
+  function switchMode(activate: boolean) {
+    setup(activate)
+    setPassword('')
+    report('')
+    history.replaceState(null, '', activate ? '?team&activate' : '?team')
+  }
   return (
-    <Dialog title={first ? 'Activate team access' : 'Team sign in'} close={close}>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          setBusy(true)
-          report('')
-          const credentials = { email: email.trim(), password }
-          const { error } = first
-            ? await client.auth.signUp({
-                ...credentials,
-                options: { emailRedirectTo: location.origin + location.pathname + '?team' },
-              })
-            : await client.auth.signInWithPassword(credentials)
-          setBusy(false)
-          if (error) {
-            report(error.message)
-            return
-          }
-          if (first) {
-            report(
-              'Open the verification link in your email. If it redirects to localhost, return here after confirming and sign in.',
-            )
-            setup(false)
-          }
-        }}
-      >
-        <div className="row">
-          <Cloud size={17} />
+    <div className="consent-page">
+      <section className="consent team-access">
+        <img width="38" alt="Slate" src={import.meta.env.BASE_URL + 'slate.svg'} />
+        <h2>
           {first
-            ? 'Create a Slate password for your approved email.'
-            : 'Only approved work accounts can access the team.'}
-        </div>
-        <label>
-          Work email
-          <input
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </label>
-        <label>
-          Slate password
-          <input
-            type="password"
-            autoComplete={first ? 'new-password' : 'current-password'}
-            required
-            minLength={first ? 12 : 1}
-            placeholder={first ? 'At least 12 characters' : ''}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
-        {message && <div role="status">{message}</div>}
-        <button className="btn primary" disabled={busy}>
-          {busy ? 'Connecting…' : first ? 'Send verification email' : 'Sign in'}
-        </button>
-        <button
-          className="link"
-          type="button"
-          onClick={() => {
-            setup(!first)
-            report('')
+            ? 'Activate team access'
+            : assistant
+              ? 'Sign in to connect ' + assistant
+              : 'Team sign in'}
+        </h2>
+        <p>
+          {first
+            ? 'Create a unique Slate password for your approved work email.'
+            : 'Use your work email and the password you created for Slate.'}
+          {assistant && ' You’ll review permissions before sharing anything with ' + assistant + '.'}
+        </p>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (busy) return
+            setBusy(true)
+            try {
+              report('')
+              const credentials = { email: email.trim(), password }
+              const { error } = first
+                ? await client.auth.signUp({
+                    ...credentials,
+                    options: { emailRedirectTo: location.origin + location.pathname + '?team' },
+                  })
+                : await client.auth.signInWithPassword(credentials)
+              if (error) {
+                report(
+                  error.status === 0 || error.name === 'AuthRetryableFetchError'
+                    ? 'Could not reach Slate. Check your connection and try again.'
+                    : error.code === 'invalid_credentials'
+                      ? 'Check your work email and Slate password, then try again.'
+                      : error.message,
+                )
+                return
+              }
+              if (first) {
+                switchMode(false)
+                report(
+                  'Open the verification link in your email. If it redirects to localhost, return here after confirming and sign in.',
+                )
+              }
+            } catch {
+              report('Sign-in was interrupted. Check your connection and try again.')
+            } finally {
+              setBusy(false)
+            }
           }}
         >
-          {first ? 'Back to sign in' : 'First time? Activate access'}
-        </button>
-      </form>
-    </Dialog>
+          <label>
+            Work email
+            <input
+              type="email"
+              autoComplete="username"
+              name="email"
+              autoFocus
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </label>
+          <label>
+            Slate password
+            <input
+              type="password"
+              name="password"
+              autoComplete={first ? 'new-password' : 'current-password'}
+              required
+              minLength={first ? 12 : 1}
+              placeholder={first ? 'At least 12 characters' : ''}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+          {message && <div role="status">{message}</div>}
+          <button className="btn primary" disabled={busy}>
+            {busy ? 'Connecting…' : first ? 'Send verification email' : 'Sign in'}
+          </button>
+          {!assistant && (
+            <button disabled={busy} className="link" type="button" onClick={() => switchMode(!first)}>
+              {first ? 'Back to sign in' : 'First time? Activate access'}
+            </button>
+          )}
+          <button
+            className="link"
+            type="button"
+            onClick={cancel ?? (() => location.replace(location.pathname))}
+          >
+            {assistant ? 'Cancel connection' : 'Return to local board'}
+          </button>
+        </form>
+      </section>
+    </div>
   )
 }
 

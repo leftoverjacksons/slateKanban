@@ -74,18 +74,19 @@ function Root() {
     return (
       <div className="waiting-room">
         <h2>Slate</h2>
-        <p>{cloud.message || 'Connecting to the team workspace…'}</p>
+        <p role="status">{cloud.message || 'Connecting to the team workspace…'}</p>
         <button className="btn" onClick={cloud.reload}>
           Retry
         </button>
         <button className="link" onClick={cloud.signOut}>
-          Return to local board
+          Sign out
         </button>
       </div>
     )
-  if (cloud.team && location.hash.startsWith('#connect?')) {
-    return <Consent name={cloud.team.board.people.find((p) => p.id === cloud.team!.person)!.name} />
+  if (location.hash.startsWith('#connect?')) {
+    return <Consent name={cloud.team?.board.people.find((p) => p.id === cloud.team!.person)?.name} />
   }
+  if (!cloud.team && new URLSearchParams(location.search).has('team')) return <Login />
   return <App key={cloud.team?.person ? 'cloud' : 'local'} cloud={cloud} />
 }
 function App({ cloud }: { cloud: CloudState }) {
@@ -93,7 +94,6 @@ function App({ cloud }: { cloud: CloudState }) {
   const me = team?.person || localMe
   const personal: Scope = { type: 'person', id: me }
   const [panel, setPanel] = useState<'activity' | 'list'>()
-  const [login, setLogin] = useState(() => !team && new URLSearchParams(location.search).has('team'))
   const [view, changeView] = useState<'board' | 'list' | 'gantt' | 'workload'>(team ? 'gantt' : 'board')
   const list = view === 'list'
   const workload = view === 'workload'
@@ -404,13 +404,7 @@ function App({ cloud }: { cloud: CloudState }) {
               Sign out
             </button>
           ) : (
-            <button
-              className="team-login"
-              onClick={() => {
-                drawer(false)
-                setLogin(true)
-              }}
-            >
+            <button className="team-login" onClick={() => location.assign('?team')}>
               <Cloud />
               Team sign in
             </button>
@@ -477,7 +471,6 @@ function App({ cloud }: { cloud: CloudState }) {
             Add task
           </button>
         </header>
-        {login && <Login close={() => setLogin(false)} />}
         {team && (
           <div className="sync-line">
             <Cloud size={15} />

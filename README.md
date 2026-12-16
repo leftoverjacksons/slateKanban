@@ -58,6 +58,8 @@ https://irprpgjkgxmltyarwrjh.supabase.co/functions/v1/slate-mcp
 4. Ask the assistant to list projects and summarize open tasks. It can work with email only if you separately give it access to an email tool.
 5. Review changes in **Activity**. Open a card to accept or dismiss a suggested status and save. Undo is available for agent changes if the task still matches the saved result and the reversal preserves the board's references. Disconnect in **Connections** to revoke access. Access lasts at most 30 days. Revocation prevents further calls and cannot retract data already returned to another provider.
 
+If the sign-in window closes before approval, reopen the existing connector in your assistant and choose **Connect**. The Slate page should name the assistant. Enter the approved email and the password you created for Slate. If the workspace fails to load, choose **Retry** in that same window. Opening the regular team board separately cannot finish a pending request. **Cancel connection** returns you to the assistant without granting access.
+
 ### Tool contract
 
 | Tool | Behavior |

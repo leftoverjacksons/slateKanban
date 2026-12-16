@@ -7,7 +7,7 @@ import {
   challengePattern,
   type ClientId,
 } from '../supabase/functions/slate-mcp/clients'
-import { integration } from './cloud'
+import { integration, Login } from './cloud'
 import { Dialog } from './forms'
 import { type Board, type Task, validBoard, sameTask } from './model'
 import './integrations.css'
@@ -35,7 +35,7 @@ interface Event {
   changes: Change[]
 }
 
-export function Consent({ name }: { name: string }) {
+export function Consent({ name }: { name?: string }) {
   const request = new URLSearchParams(location.hash.slice('#connect?'.length))
   const id = request.get('client'),
     challenge = request.get('challenge') || ''
@@ -72,6 +72,7 @@ export function Consent({ name }: { name: string }) {
     } else url.searchParams.set('error', 'access_denied')
     location.replace(url.href)
   }
+  if (!name) return <Login assistant={client.name} cancel={() => finish(false)} />
   return (
     <div className="consent-page">
       <section className="consent">

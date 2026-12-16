@@ -16,6 +16,12 @@
 .consent img {
   margin-bottom: 18px;
 }
+.team-access {
+  width: min(420px, 100%);
+}
+.team-access [role='status'] {
+  line-height: 1.5;
+}
 .consent h3 {
   margin-top: 22px;
 }
