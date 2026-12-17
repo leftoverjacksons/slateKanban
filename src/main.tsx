@@ -34,7 +34,6 @@ import {
   inScope,
   localDate,
   me as localMe,
-  moveTask,
   newTask,
   priorities,
   removeSamples,
@@ -44,6 +43,7 @@ import {
   type Scope,
   type Task,
 } from './model'
+import { moveCard, setParent } from './nesting'
 import { planEdit } from './schedule'
 import { exampleBoard } from './sample'
 import { EntityForm, Select, Settings, TaskForm } from './forms'
@@ -264,7 +264,14 @@ function App({ cloud }: { cloud: CloudState }) {
     drawer(false)
     open({ type: 'task', task, bulk })
   }
-  function drop({ source, destination, draggableId }: DropResult) {
+  function nest(id: string, parent?: string) {
+    const result = setParent(board.tasks, id, parent)
+    if (result.tasks) commit({ ...board, tasks: result.tasks }, result.message)
+    else notify({ text: result.error })
+  }
+  function drop({ source, destination, draggableId, combine, reason }: DropResult) {
+    if (reason === 'CANCEL') return
+    if (combine) return nest(draggableId, combine.draggableId)
     if (
       !destination ||
       (source.droppableId === destination.droppableId && source.index === destination.index)
@@ -274,10 +281,9 @@ function App({ cloud }: { cloud: CloudState }) {
       notify({ text: 'Choose Manual sort to reorder cards' })
       return
     }
-    commit({
-      ...board,
-      tasks: moveTask(board.tasks, draggableId, destination.droppableId, visible, destination.index),
-    })
+    const tasks = moveCard(board.tasks, visible, draggableId, destination.droppableId, destination.index)
+    if (tasks === board.tasks) return notify({ text: 'Use the outdent button to unnest a subtask' })
+    commit({ ...board, tasks })
   }
   function entityRows(kind: 'person' | 'project', rows: Person[]) {
     return (
@@ -636,6 +642,7 @@ function App({ cloud }: { cloud: CloudState }) {
             edit={(task) => open({ type: 'task', task, bulk: false })}
             add={add}
             drop={drop}
+            unnest={(id) => nest(id)}
           />
         )}
       </main>

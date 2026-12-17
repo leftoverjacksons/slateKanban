@@ -95,6 +95,7 @@ export function DependencyMenu({
           <ArrowRight size={14} />
           <span title={to.title}>{to.title}</span>
         </div>
+        {link.nesting && <small>Disconnecting also unnests this subtask.</small>}
         <label>
           Dependency type
           <select

@@ -109,6 +109,7 @@ export function setDependency(tasks: Task[], successor: Task, link: Dependency) 
 
 export function validLinks(tasks: Task[]) {
   const lookup = new Map(tasks.map((t) => [t.id, t]))
+  const nested = new Set<string>()
   const visiting = new Set<string>(),
     finished = new Set<string>()
   function visit(task: Task): boolean {
@@ -117,6 +118,11 @@ export function validLinks(tasks: Task[]) {
     visiting.add(task.id)
     for (const link of task.links || []) {
       const pred = lookup.get(link?.id)
+      if (link?.nesting !== undefined) {
+        if ((link.nesting !== 'implied' && link.nesting !== 'existing') || nested.has(link.id))
+          return false
+        nested.add(link.id)
+      }
       if (
         !pred ||
         (link.push !== undefined && typeof link.push !== 'boolean') ||

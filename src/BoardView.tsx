@@ -1,5 +1,10 @@
+import { useMemo, useRef, useState } from 'react'
+import { cardRows, parentIndex, setParent, type CardRow } from './nesting'
 import { blockers, conflicts } from './schedule'
 import {
+  CornerDownRight,
+  ListTree,
+  Outdent,
   CalendarDays,
   CircleCheck,
   CircleDashed,
@@ -59,7 +64,23 @@ function Priority({ value }: { value: Task['priority'] }) {
   )
 }
 
-function Card({ board, task, list, scope }: { board: Board; task: Task; list: boolean; scope: Scope }) {
+function Card({
+  board,
+  row,
+  list,
+  scope,
+  edit,
+  unnest,
+}: {
+  board: Board
+  row: CardRow
+  list: boolean
+  scope: Scope
+  edit: (task: Task) => void
+  unnest: (id: string) => void
+}) {
+  const { task, parent, children } = row
+  const otherLanes = children.filter((child) => child.status !== task.status)
   const project = board.projects.find((p) => p.id === task.project)
   const person = board.people.find((p) => p.id === task.owner)
   const done = task.status === 'done'
@@ -70,6 +91,26 @@ function Card({ board, task, list, scope }: { board: Board; task: Task; list: bo
   const urgent = due && !done && due <= localDate()
   return (
     <>
+      {parent && (
+        <div className="card-parent">
+          <CornerDownRight size={14} />
+          <span className="truncate" title={'Subtask of ' + parent.title}>
+            {parent.title}
+          </span>
+          <button
+            type="button"
+            className="icon"
+            aria-label={'Unnest ' + task.title}
+            title="Unnest this card"
+            onClick={(e) => {
+              e.stopPropagation()
+              unnest(task.id)
+            }}
+          >
+            <Outdent size={15} />
+          </button>
+        </div>
+      )}
       {!list && task.cover && (
         <img
           className="cover"
@@ -115,6 +156,12 @@ function Card({ board, task, list, scope }: { board: Board; task: Task; list: bo
           </div>
         )}
         <div className="meta">
+          {!!children.length && (
+            <span className="subtask-count" title="Completed subtasks">
+              <ListTree size={16} />
+              {children.filter((c) => c.status === 'done').length}/{children.length}
+            </span>
+          )}
           {due && (
             <span title={due} className={urgent ? 'urgent' : ''}>
               {done ? <CircleCheck size={15} /> : <CalendarDays size={14} />}
@@ -131,10 +178,43 @@ function Card({ board, task, list, scope }: { board: Board; task: Task; list: bo
           {scope.type === 'all' && <Avatar person={person} />}
         </div>
       </div>
+      {!!otherLanes.length && (
+        <div className="card-references">
+          {otherLanes.map((child) => (
+            <button
+              key={child.id}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                edit(child)
+              }}
+              title={child.title}
+            >
+              <CornerDownRight size={14} />
+              <span className="truncate">{child.title}</span>
+              <small className={child.status}>{lanes.find((l) => l.id === child.status)?.title}</small>
+            </button>
+          ))}
+        </div>
+      )}
     </>
   )
 }
 
+function NestHint({ tasks, child, parent }: { tasks: Task[]; child: string; parent: string }) {
+  const error = useMemo(() => setParent(tasks, child, parent).error, [tasks, child, parent])
+  return (
+    <div role="status" className={'nest-hint' + (error ? ' invalid' : '')}>
+      <CornerDownRight size={16} />
+      <span className="truncate">
+        {error || 'Nest under ' + tasks.find((t) => t.id === parent)?.title}
+      </span>
+    </div>
+  )
+}
+
+type Lift = { id: string; marginTop: number; marginBottom: number }
+const chipHeight = 28
 const statusIcons = [Inbox, CircleDashed, CircleDot, CircleCheck]
 export function BoardView({
   board,
@@ -144,6 +224,7 @@ export function BoardView({
   edit,
   add,
   drop,
+  unnest,
 }: {
   board: Board
   visible: Task[]
@@ -152,12 +233,25 @@ export function BoardView({
   edit: (task: Task) => void
   add: (status: string) => void
   drop: (result: DropResult) => void
+  unnest: (id: string) => void
 }) {
+  const rows = cardRows(visible, parentIndex(board.tasks))
+  const pointer = useRef<Lift>(undefined)
+  const [lift, setLift] = useState<Lift>()
   return (
-    <DragDropContext onDragEnd={drop}>
+    <DragDropContext
+      dragHandleUsageInstructions="Press Space to lift a task. Use arrows to move. When Nest under appears, Space makes it a subtask. Move past the card to reorder. Escape cancels."
+      onBeforeCapture={({ draggableId, mode }) => {
+        if (mode === 'FLUID' && pointer.current?.id === draggableId) setLift(pointer.current)
+      }}
+      onDragEnd={(result) => {
+        setLift(undefined)
+        drop(result)
+      }}
+    >
       <div className={'board' + (list ? ' list' : '')}>
         {lanes.map(({ id, title }, i) => {
-          const cards = visible.filter((t) => t.status === id)
+          const cards = rows.filter(({ task }) => task.status === id)
           const Icon = statusIcons[i]
           return (
             <section key={id} className={'lane ' + id} aria-label={title}>
@@ -169,32 +263,83 @@ export function BoardView({
                   <Plus size={18} />
                 </button>
               </header>
-              <Droppable droppableId={id}>
+              <Droppable droppableId={id} isCombineEnabled>
                 {(provided, snapshot) => (
                   <div
                     ref={provided.innerRef}
                     {...provided.droppableProps}
                     className={'cards' + (snapshot.isDraggingOver ? ' receiving' : '')}
                   >
-                    {cards.map((t, index) => (
-                      <Draggable key={t.id} draggableId={t.id} index={index}>
-                        {(props, state) => (
-                          <article
-                            ref={props.innerRef}
-                            {...props.draggableProps}
-                            {...props.dragHandleProps}
-                            className={'card' + (state.isDragging ? ' dragging' : '')}
-                            aria-label={t.title}
-                            onClick={() => edit(t)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !state.isDragging) edit(t)
-                            }}
-                          >
-                            <Card task={t} board={board} list={list} scope={scope} />
-                          </article>
-                        )}
-                      </Draggable>
-                    ))}
+                    {cards.map((row, index) => {
+                      const t = row.task
+                      const chip = lift?.id === t.id ? lift : undefined
+                      return (
+                        <Draggable key={t.id} draggableId={t.id} index={index}>
+                          {(props, state) => (
+                            <article
+                              ref={props.innerRef}
+                              {...props.draggableProps}
+                              {...props.dragHandleProps}
+                              className={
+                                'card' +
+                                (state.isDragging ? ' dragging' : '') +
+                                (state.combineTargetFor ? ' nest-target' : '') +
+                                (row.depth ? ' nested' : '') +
+                                (chip ? ' drag-chip' : '')
+                              }
+                              style={{
+                                marginLeft: Math.min(row.depth, 4) * 14,
+                                ...(chip && {
+                                  height: chipHeight,
+                                  marginTop: chip.marginTop,
+                                  marginBottom: chip.marginBottom,
+                                }),
+                                ...props.draggableProps.style,
+                              }}
+                              onPointerDown={(e) => {
+                                // Combining uses the leading edge of the dragged box. Measure a small
+                                // chip at the grab point and keep the old space with its margins.
+                                const box = e.currentTarget.getBoundingClientRect()
+                                const gap = parseFloat(getComputedStyle(e.currentTarget).marginBottom)
+                                const marginTop = e.clientY - box.top - chipHeight / 2
+                                pointer.current = {
+                                  id: t.id,
+                                  marginTop,
+                                  marginBottom: box.height + gap - chipHeight - marginTop,
+                                }
+                              }}
+                              aria-label={t.title}
+                              aria-description={
+                                row.parent ? 'Subtask of ' + row.parent.title : undefined
+                              }
+                              onClick={() => edit(t)}
+                              onKeyDown={(e) => {
+                                if (
+                                  e.target === e.currentTarget &&
+                                  e.key === 'Enter' &&
+                                  !state.isDragging
+                                )
+                                  edit(t)
+                              }}
+                            >
+                              {/* Keep the touch target mounted for the entire drag. */}
+                              {chip && <span className="truncate">{t.title}</span>}
+                              <Card
+                                row={row}
+                                board={board}
+                                list={list}
+                                scope={scope}
+                                edit={edit}
+                                unnest={unnest}
+                              />
+                              {state.combineWith && (
+                                <NestHint tasks={board.tasks} child={t.id} parent={state.combineWith} />
+                              )}
+                            </article>
+                          )}
+                        </Draggable>
+                      )
+                    })}
                     {provided.placeholder}
                     <button className="lane-add" onClick={() => add(id)}>
                       <Plus size={16} />

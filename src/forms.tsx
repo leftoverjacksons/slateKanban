@@ -326,6 +326,7 @@ export function TaskForm({
             </Select>
             {task.links?.map((link) => (
               <div className="dependency-field" key={link.id}>
+                {link.nesting && <small>Subtask · Removing the link also unnests the card</small>}
                 <div className="row">
                   <button
                     type="button"

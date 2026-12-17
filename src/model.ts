@@ -3,7 +3,12 @@ export type Person = { id: string; name: string; color: number; capacity?: numbe
 export type Project = { id: string; name: string; color: number }
 export type ChecklistItem = { text: string; done: boolean }
 export type Endpoint = 'S' | 'F'
-export type Dependency = { id: string; type: `${Endpoint}${Endpoint}`; push?: boolean }
+export type Dependency = {
+  id: string
+  type: `${Endpoint}${Endpoint}`
+  push?: boolean
+  nesting?: 'implied' | 'existing'
+}
 export type Task = {
   id: string
   title: string
