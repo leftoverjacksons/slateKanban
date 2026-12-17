@@ -1,12 +1,12 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Endpoint, Task } from './model'
 import { DependencyMenu, type Wire } from './DependencyMenu'
-import { dependencyNames, setDependency } from './schedule'
+import { dependencyNames, setDependency, visibleDependencies, type Row } from './schedule'
 
 type Anchor = { id: string; side: Endpoint }
 type Point = { x: number; y: number }
 type Drag = { source: Anchor; cursor?: Point; target?: Anchor; row?: string }
-type Row = { task?: Task; a: number | null; b: number | null }
+type Entry = Row & { a: number | null; b: number | null }
 export const rowHeight = 40
 const sides = ['S', 'F'] as const
 const direction = (side: Endpoint) => (side === 'S' ? -1 : 1)
@@ -148,10 +148,11 @@ function route(a: Port, b: Port) {
   if (out === into || (b.x - a.x) * out >= 28) {
     const bend =
       out !== into ? (a.x + b.x) / 2 : out < 0 ? Math.min(a.x, b.x) - 16 : Math.max(a.x, b.x) + 16
-    return `${start} H${bend} V${b.y} H${b.x}`
+    return { d: `${start} H${bend} V${b.y} H${b.x}`, bend }
   }
   const lane = a.y + (Math.sign(b.y - a.y) * rowHeight) / 2
-  return `${start} h${out * 16} V${lane} H${b.x + into * 16} V${b.y} H${b.x}`
+  const bend = b.x + into * 16
+  return { d: `${start} h${out * 16} V${lane} H${bend} V${b.y} H${b.x}`, bend }
 }
 
 export function DependencyArrows({
@@ -163,7 +164,7 @@ export function DependencyArrows({
 }: {
   tasks: Task[]
   save: (task: Task, message: string) => void
-  entries: Row[]
+  entries: Entry[]
   left: (date: number) => number
   drag?: Drag
 }) {
@@ -177,26 +178,26 @@ export function DependencyArrows({
     observer.observe(svg.current!)
     return () => observer.disconnect()
   }, [])
-  const ports = new Map<string, Record<Endpoint, Port>>()
-  entries.forEach(({ task, a, b }, i) => {
-    if (!task || a === null || b === null) return
+  const ports = entries.map(({ a, b }, i): Record<Endpoint, Port> | undefined => {
+    if (a === null || b === null) return
     const y = (i + 0.5) * rowHeight
     const x = (left(a) * width) / 100
-    ports.set(task.id, {
+    return {
       S: { x, y, side: 'S' },
       F: { x: Math.max(x + 5, (left(b) * width) / 100), y, side: 'F' },
-    })
+    }
   })
-  const source = drag && ports.get(drag.source.id)?.[drag.source.side]
-  const target =
-    drag?.target && drag.target.id !== drag.source.id && ports.get(drag.target.id)?.[drag.target.side]
+  const taskPort = ({ id, side }: Anchor) =>
+    ports[entries.findIndex((row) => row.task?.id === id)]?.[side]
+  const source = drag && taskPort(drag.source)
+  const target = drag?.target && drag.target.id !== drag.source.id && taskPort(drag.target)
   let preview
   if (source && drag?.cursor && svg.current) {
     const rect = svg.current.getBoundingClientRect()
     const x = drag.cursor.x - rect.x,
       y = drag.cursor.y - rect.y
     preview = target
-      ? route(source, target)
+      ? route(source, target).d
       : `M${source.x} ${source.y} C${source.x + direction(source.side) * 45} ${source.y} ${x} ${y} ${x} ${y}`
   }
   return (
@@ -218,57 +219,69 @@ export function DependencyArrows({
             </marker>
           ))}
         </defs>
-        {entries.map(({ task }) =>
-          task?.links?.map((link) => {
-            const from = ports.get(link.id)?.[link.type[0] as Endpoint]
-            const to = ports.get(task.id)?.[link.type[1] as Endpoint]
-            if (!from || !to) return null
-            const pred = tasks.find((t) => t.id === link.id)!
-            const d = route(from, to)
-            const show = (x: number, y: number) => open({ x, y, from: pred, to: task, link })
-            const active = wire?.link === link
-            return (
-              <Fragment key={link.id}>
-                <g>
-                  <path
-                    className="wire-hit"
-                    d={d}
-                    stroke="transparent"
-                    strokeWidth="14"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={'Edit dependency from ' + pred.title + ' to ' + task.title}
-                    onContextMenu={(e) => {
-                      e.preventDefault()
-                      show(e.clientX, e.clientY)
-                    }}
-                    onClick={(e) => show(e.clientX, e.clientY)}
-                    onKeyDown={(e) => {
-                      if (
-                        e.key === 'Enter' ||
-                        e.key === ' ' ||
-                        e.key === 'ContextMenu' ||
-                        (e.shiftKey && e.key === 'F10')
-                      ) {
-                        e.preventDefault()
-                        const b = e.currentTarget.getBoundingClientRect()
-                        show(b.left + b.width / 2, b.top + b.height / 2)
-                      }
-                    }}
-                  />
-                </g>
+        {visibleDependencies(entries).map(({ start, end, type, links }) => {
+          const from = ports[start]?.[type[0] as Endpoint]
+          const to = ports[end]?.[type[1] as Endpoint]
+          if (!from || !to) return null
+          const { d, bend } = route(from, to)
+          const show = (x: number, y: number) => open({ x, y, links })
+          const active = wire?.links[0].link === links[0].link
+          const push = links.some(({ link }) => link.push)
+          const label =
+            links.length === 1
+              ? 'Edit dependency from ' + links[0].from.title + ' to ' + links[0].to.title
+              : `Edit ${links.length} dependencies from ${entries[start].name} to ${entries[end].name}`
+          return (
+            <Fragment key={`${start}-${end}-${type}`}>
+              <g>
                 <path
-                  className={'wire' + (active ? ' selected' : '')}
-                  data-type={link.type}
+                  className="wire-hit"
                   d={d}
-                  stroke={link.push ? '#8574cc' : '#9396b0'}
-                  strokeWidth={link.push ? 1.8 : 1.4}
-                  markerEnd={link.push ? 'url(#preview-tip)' : 'url(#tip)'}
-                />
-              </Fragment>
-            )
-          }),
-        )}
+                  stroke="transparent"
+                  strokeWidth="14"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={label}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    show(e.clientX, e.clientY)
+                  }}
+                  onClick={(e) => show(e.clientX, e.clientY)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === 'Enter' ||
+                      e.key === ' ' ||
+                      e.key === 'ContextMenu' ||
+                      (e.shiftKey && e.key === 'F10')
+                    ) {
+                      e.preventDefault()
+                      const b = e.currentTarget.getBoundingClientRect()
+                      show(b.left + b.width / 2, b.top + b.height / 2)
+                    }
+                  }}
+                >
+                  <title>{links.map(({ from, to }) => from.title + ' → ' + to.title).join('\n')}</title>
+                </path>
+              </g>
+              <path
+                className={'wire' + (active ? ' selected' : '')}
+                data-type={type}
+                d={d}
+                stroke={push ? '#8574cc' : '#9396b0'}
+                strokeWidth={push ? 1.8 : 1.4}
+                markerEnd={push ? 'url(#preview-tip)' : 'url(#tip)'}
+              />
+              {links.length > 1 && (
+                <g transform={`translate(${bend} ${to.y + (Math.sign(from.y - to.y) * rowHeight) / 2})`}>
+                  <circle r="8" fill={push ? '#6551b9' : '#686c88'} stroke="white" />
+                  <text textAnchor="middle" y="3.5" fill="white" fontSize="10" fontWeight="600">
+                    {links.length}
+                  </text>
+                </g>
+              )}
+            </Fragment>
+          )
+        })}
         {preview && (
           <path
             className="link-preview"

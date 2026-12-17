@@ -246,6 +246,34 @@ export function visibleRows(full: Row[], visible: Task[], collapsed: Set<string>
   return result
 }
 
+export type TaskLink = { from: Task; to: Task; link: Dependency }
+type VisibleDependency = { start: number; end: number; type: Dependency['type']; links: TaskLink[] }
+
+export function visibleDependencies(rows: Row[]) {
+  // Rows are in outline order. Each child replaces its parent's entry, leaving
+  // a collapsed summary as the nearest visible bar for its scheduled tasks.
+  const bars = new Map<string, { task: Task; index: number }>()
+  rows.forEach((row, index) => {
+    for (const task of row.tasks) {
+      if (startOf(task)) bars.set(task.id, { task, index })
+    }
+  })
+  const wires = new Map<string, VisibleDependency>()
+  for (const { task: to, index: end } of bars.values()) {
+    for (const link of to.links || []) {
+      const from = bars.get(link.id)
+      if (!from || from.index === end) continue
+      // Identical paths would cover one another. Keep every real link editable.
+      const key = `${from.index}-${end}-${link.type}`
+      const pair = { from: from.task, to, link }
+      const wire = wires.get(key)
+      if (wire) wire.links.push(pair)
+      else wires.set(key, { start: from.index, end, type: link.type, links: [pair] })
+    }
+  }
+  return [...wires.values()]
+}
+
 export type RowDrop = { source: string; target: string; after: boolean }
 
 // Reorder only the project's Gantt ranks. Preserve the physical array order

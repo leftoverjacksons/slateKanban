@@ -2,12 +2,10 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, Link2Off, LockKeyhole, X } from 'lucide-react'
 import type { Dependency, Task } from './model'
-import { dependencyNames, planEdit, startOf, finishOf } from './schedule'
+import { dependencyNames, planEdit, startOf, finishOf, type TaskLink } from './schedule'
 
 export type Wire = {
-  from: Task
-  to: Task
-  link: Dependency
+  links: TaskLink[]
   x: number
   y: number
 }
@@ -23,7 +21,9 @@ export function DependencyMenu({
   save: (task: Task, message: string) => void
   close: () => void
 }) {
-  const { from, to, link, x, y } = wire
+  const { links, x, y } = wire
+  const [index, select] = useState(0)
+  const { from, to, link } = links[index]
   const [draft, change] = useState(link)
   const [locked, lock] = useState(!!to.datesLocked)
   const ref = useRef<HTMLDialogElement>(null)
@@ -70,6 +70,26 @@ export function DependencyMenu({
             <X size={16} />
           </button>
         </header>
+        {links.length > 1 && (
+          <label>
+            Linked tasks ({links.length})
+            <select
+              value={index}
+              onChange={(e) => {
+                const next = Number(e.target.value)
+                select(next)
+                change(links[next].link)
+                lock(!!links[next].to.datesLocked)
+              }}
+            >
+              {links.map((pair, i) => (
+                <option key={i} value={i}>
+                  {pair.from.title} → {pair.to.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="wire-tasks">
           <span title={from.title}>{from.title}</span>
           <ArrowRight size={14} />
