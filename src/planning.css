@@ -108,7 +108,7 @@
   border-bottom: 1px solid var(--line);
 }
 .time-head strong,
-.row-name {
+.row-label {
   position: sticky;
   left: 0;
   background: white;
@@ -142,11 +142,90 @@
   font-weight: 570;
 }
 .gantt-row,
-.gantt-row .row-name {
+.gantt-row .row-label {
   box-shadow: inset 0 -1px #eef0f5;
 }
 .gantt-row {
   font-size: 12.5px;
+}
+.row-label {
+  padding-left: 0;
+  gap: 0;
+}
+.row-name {
+  align-self: stretch;
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+  gap: 7px;
+  font-weight: inherit;
+}
+.row-grip,
+.grip-space {
+  width: 24px;
+  flex: none;
+  height: 100%;
+}
+.row-grip {
+  cursor: grab;
+  touch-action: none;
+  color: #888ca3;
+  opacity: 0;
+  transition: opacity 100ms;
+  outline-offset: -3px;
+}
+.gantt-row:hover .row-grip,
+.row-label:focus-within .row-grip,
+.moving .row-grip:active,
+.row-grip:focus-visible {
+  opacity: 1;
+}
+.row-grip:hover,
+.moving .row-grip {
+  color: var(--accent);
+}
+@media (hover: none) {
+  .row-grip {
+    opacity: 0.75;
+  }
+}
+.reordering,
+.reordering * {
+  cursor: grabbing;
+  user-select: none;
+}
+.reordering .gantt-row.moving,
+.reordering .gantt-row.moving .row-label {
+  background: #ece9ff;
+}
+.reordering .link-dot {
+  opacity: 0;
+}
+.drop-line {
+  position: absolute;
+  height: 2px;
+  background: var(--accent);
+  transform: translateY(-1px);
+  z-index: 4;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+.drop-line::before {
+  content: '';
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  position: sticky;
+  left: 0;
+  top: 0;
+  transform: translateY(-2.5px);
+}
+.drag-hint span {
+  max-width: 100%;
+  min-width: 0;
 }
 .row-name .avatar,
 .row-name small {
@@ -175,15 +254,15 @@
 .summary {
   background: #f7f8fcba;
 }
-.summary .row-name {
+.summary .row-label {
   background: #f7f8fc;
   font-weight: 650;
 }
 .gantt-row:hover,
-.gantt-row:hover .row-name {
+.gantt-row:hover .row-label {
   background: #f1f0fbc9;
 }
-.gantt-row:hover .row-name {
+.gantt-row:hover .row-label {
   background: #f2f1fc;
 }
 .lines {
@@ -398,10 +477,16 @@
     min-height: 44px;
   }
   .time-head strong,
-  .row-name {
+  .row-label {
     font-size: 11px;
     gap: 4px;
     padding-right: 4px;
+  }
+  .row-label {
+    gap: 0;
+  }
+  .row-name {
+    gap: 4px;
   }
   .row-name .avatar,
   .row-name small {

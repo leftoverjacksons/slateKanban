@@ -63,6 +63,14 @@ interface Event {
   changes: Change[]
 }
 
+function isGanttReorder(event: Event) {
+  return (
+    event.origin === 'slate' &&
+    event.changes.length > 0 &&
+    event.changes.every((c) => c.fields?.length === 1 && c.fields[0] === 'order')
+  )
+}
+
 export function Consent({ name }: { name?: string }) {
   const request = new URLSearchParams(location.hash.slice('#connect?'.length))
   const id = request.get('client'),
@@ -289,53 +297,57 @@ export function TeamPanel({
               </header>
               {e.reason && <p>{e.reason}</p>}
               {!e.changes.length && <p>Updated the workspace or card order</p>}
-              {e.changes.map((c, i) => {
-                const task = board.tasks.find((t) => t.id === c.id)
-                const undo = i === 0 && c.after && !locked ? reverse(board, e.changes) : undefined
-                return (
-                  <div key={c.id} className="event-row">
-                    <button
-                      disabled={!task}
-                      onClick={() => {
-                        if (task) edit(task)
-                      }}
-                    >
-                      {c.action} · {c.title}
-                      {c.fields && (
-                        <small>
-                          {c.fields
-                            .map((k) => {
-                              if ((k === 'start' || k === 'due') && c.before && c.after)
-                                return (
-                                  k + ' ' + (c.before[k] || 'unset') + ' → ' + (c.after[k] || 'unset')
-                                )
-                              return k === 'suggestedStatus' ? 'status suggestion' : k
-                            })
-                            .join(', ')}
-                        </small>
-                      )}
-                    </button>
-                    {undo && (
+              {isGanttReorder(e) ? (
+                <p>Reordered Gantt rows</p>
+              ) : (
+                e.changes.map((c, i) => {
+                  const task = board.tasks.find((t) => t.id === c.id)
+                  const undo = i === 0 && c.after && !locked ? reverse(board, e.changes) : undefined
+                  return (
+                    <div key={c.id} className="event-row">
                       <button
-                        className="link"
+                        disabled={!task}
                         onClick={() => {
-                          if (
-                            confirm(
-                              e.changes.length === 1
-                                ? 'Undo this agent change to “' + c.title + '”?'
-                                : 'Undo the schedule changes to all ' + e.changes.length + ' tasks?',
-                            )
-                          )
-                            commit(undo, 'Agent edit undone')
+                          if (task) edit(task)
                         }}
                       >
-                        <RotateCcw size={13} />
-                        {e.changes.length > 1 ? 'Undo all' : 'Undo'}
+                        {c.action} · {c.title}
+                        {c.fields && (
+                          <small>
+                            {c.fields
+                              .map((k) => {
+                                if ((k === 'start' || k === 'due') && c.before && c.after)
+                                  return (
+                                    k + ' ' + (c.before[k] || 'unset') + ' → ' + (c.after[k] || 'unset')
+                                  )
+                                return k === 'suggestedStatus' ? 'status suggestion' : k
+                              })
+                              .join(', ')}
+                          </small>
+                        )}
                       </button>
-                    )}
-                  </div>
-                )
-              })}
+                      {undo && (
+                        <button
+                          className="link"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                e.changes.length === 1
+                                  ? 'Undo this agent change to “' + c.title + '”?'
+                                  : 'Undo the schedule changes to all ' + e.changes.length + ' tasks?',
+                              )
+                            )
+                              commit(undo, 'Agent edit undone')
+                          }}
+                        >
+                          <RotateCcw size={13} />
+                          {e.changes.length > 1 ? 'Undo all' : 'Undo'}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })
+              )}
             </div>
           ))
         ) : (

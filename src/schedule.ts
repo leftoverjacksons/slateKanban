@@ -1,4 +1,4 @@
-import type { Task, Dependency } from './model.ts'
+import type { Task, Dependency, Project } from './model.ts'
 
 export const day = (date: string) => Date.parse(date + 'T00:00:00Z') / 86400000
 export const iso = (d: number) => new Date(d * 86400000).toISOString().slice(0, 10)
@@ -160,42 +160,113 @@ export function weekHours(t: Task, week: number) {
   return t.hours * (days ? weekdays(from, to) / days : (to - from + 1) / (b - a + 1))
 }
 
-export type Row = { key: string; name: string; depth: number; tasks: Task[]; task?: Task }
-export function outline(tasks: Task[], collapsed: Set<string>): Row[] {
+export type Row = {
+  key: string
+  parent: string
+  name: string
+  depth: number
+  tasks: Task[]
+  task?: Task
+  projectHeader?: boolean
+}
+
+// Build the complete outline before applying visibility. A hidden first task
+// still determines its phase's position and moves with the rest of the phase.
+export function outline(tasks: Task[], collapsed: Set<string>, projects?: Project[]): Row[] {
+  const children = new Map<string, Row[]>()
+  const groups = new Map<string, Row>()
+  function add(row: Row) {
+    const siblings = children.get(row.parent) || []
+    siblings.push(row)
+    children.set(row.parent, siblings)
+  }
+  for (const task of [...tasks].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity))) {
+    let parent = ''
+    let depth = 0
+    function group(key: string, name: string, projectHeader = false) {
+      let row = groups.get(key)
+      if (!row) {
+        row = { key, parent, name, depth, tasks: [], projectHeader }
+        groups.set(key, row)
+        add(row)
+      }
+      row.tasks.push(task)
+      parent = key
+      depth++
+    }
+    if (projects)
+      group(
+        'project:' + JSON.stringify(task.project),
+        projects.find((p) => p.id === task.project)?.name || 'No project',
+        true,
+      )
+    for (const part of (task.phase || '').split('/')) {
+      const name = part.trim()
+      if (name) group(parent + '/' + name, name)
+    }
+    add({ key: 'task:' + task.id, parent, name: task.title, depth, tasks: [task], task })
+  }
   const rows: Row[] = []
-  const tree = new Map<string, Row>()
-  for (const t of [...tasks].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity))) {
-    const parts = (t.phase || '')
-      .split('/')
-      .map((s) => s.trim())
-      .filter(Boolean)
-    let key = ''
-    parts.forEach((name, depth) => {
-      key += '/' + name
-      if (!tree.has(key)) tree.set(key, { key, name, depth, tasks: [] })
-      tree.get(key)!.tasks.push(t)
-    })
-    const path = key
-    if (!tree.has(path + '//'))
-      tree.set(path + '//', { key: path + '//', name: '', depth: 0, tasks: [] })
-    tree.get(path + '//')!.tasks.push(t)
-  }
-  function add(parent: string) {
-    for (const row of tree.values()) {
-      if (row.key.endsWith('//') || row.key.slice(0, row.key.lastIndexOf('/')) !== parent) continue
+  function visit(parent: string) {
+    const siblings = children.get(parent) || []
+    // Unranked phases precede unranked standalone tasks, as on older boards.
+    if (projects && !parent) {
+      const ids = projects.map((p) => p.id)
+      ids.push('')
+      siblings.sort((a, b) => ids.indexOf(a.tasks[0].project) - ids.indexOf(b.tasks[0].project))
+    } else {
+      siblings.sort(
+        (a, b) =>
+          (a.tasks[0].order ?? Infinity) - (b.tasks[0].order ?? Infinity) ||
+          Number(!!a.task) - Number(!!b.task),
+      )
+    }
+    for (const row of siblings) {
       rows.push(row)
-      if (!collapsed.has(row.key)) add(row.key)
-    }
-    for (const task of tree.get(parent + '//')?.tasks || []) {
-      rows.push({
-        key: task.id,
-        name: task.title,
-        depth: parent.split('/').length - 1,
-        tasks: [task],
-        task,
-      })
+      if (!row.task && !collapsed.has(row.key)) visit(row.key)
     }
   }
-  add('')
+  visit('')
   return rows
+}
+
+export function visibleRows(full: Row[], visible: Task[], collapsed: Set<string>, project: boolean) {
+  const ids = new Set(visible.map((t) => t.id))
+  const result: Row[] = []
+  let skipBelow = Infinity
+  for (const row of full) {
+    if (row.depth > skipBelow) continue
+    skipBelow = Infinity
+    if (project && row.projectHeader) continue
+    const tasks = row.tasks.filter((t) => ids.has(t.id))
+    if (!tasks.length) continue
+    result.push({ ...row, tasks, depth: row.depth - (project ? 1 : 0) })
+    if (collapsed.has(row.key)) skipBelow = row.depth
+  }
+  return result
+}
+
+export type RowDrop = { source: string; target: string; after: boolean }
+
+// Reorder only the project's Gantt ranks. Preserve the physical array order
+// used by Kanban, along with all dates, phase paths and dependency IDs.
+export function reorderRows(tasks: Task[], full: Row[], drop: RowDrop) {
+  const source = full.find((r) => r.key === drop.source)
+  const target = full.find((r) => r.key === drop.target)
+  if (!source || !target || source === target || source.projectHeader || source.parent !== target.parent)
+    return tasks
+  const project = source.tasks[0].project
+  const ordered = full.flatMap((r) => (r.task && r.task.project === project ? [r.task] : []))
+  const moving = new Set(source.tasks)
+  const anchor = new Set(target.tasks)
+  const rest = ordered.filter((t) => !moving.has(t))
+  const index = rest.findIndex((t) => anchor.has(t))
+  if (index < 0) return tasks
+  rest.splice(index + (drop.after ? anchor.size : 0), 0, ...ordered.filter((t) => moving.has(t)))
+  if (rest.every((t, i) => t === ordered[i])) return tasks
+  const ranks = new Map(rest.map((t, i) => [t.id, i + 1]))
+  return tasks.map((t) => {
+    const order = ranks.get(t.id)
+    return order === undefined || order === t.order ? t : { ...t, order }
+  })
 }

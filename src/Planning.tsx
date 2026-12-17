@@ -1,4 +1,4 @@
-import { useState, type PointerEvent } from 'react'
+import { useMemo, useState, type PointerEvent } from 'react'
 import {
   ChevronDown,
   ChevronLeft,
@@ -22,11 +22,14 @@ import {
   monday,
   moveDates,
   outline,
+  visibleRows,
+  reorderRows,
   startOf,
   weekHours,
 } from './schedule'
 import { Avatar } from './BoardView'
 import { DependencyArrows, dragHint, rowHeight, useDependencies } from './Dependencies'
+import { useRowOrder } from './RowOrder'
 import './planning.css'
 
 type Props = { board: Board; tasks: Task[]; edit: (task: Task) => void }
@@ -37,10 +40,12 @@ export function Gantt({
   tasks,
   edit,
   saveTask,
+  saveOrder,
   report,
   project,
 }: {
   saveTask: (t: Task, message: string) => void
+  saveOrder: (tasks: Task[], message: string) => void
   report: (message: string) => void
   project: boolean
 } & Props) {
@@ -70,25 +75,18 @@ export function Gantt({
   }
   const span = end - begin
   const left = (date: number) => ((date - begin) / span) * 100
-  const rows = outline(
-    tasks.map((t) =>
-      project
-        ? t
-        : {
-            ...t,
-            phase: [board.projects.find((p) => p.id === t.project)?.name || 'No project', t.phase]
-              .filter(Boolean)
-              .join(' / '),
-          },
-    ),
-    hidden,
-  )
+  const full = useMemo(() => outline(board.tasks, new Set(), board.projects), [board])
+  const rows = useMemo(() => visibleRows(full, tasks, hidden, project), [full, tasks, hidden, project])
+  const { grip, preview } = useRowOrder(rows, links.chart, board, (drop) => {
+    const next = reorderRows(board.tasks, full, drop)
+    if (next !== board.tasks)
+      saveOrder(next, rows.find((r) => r.key === drop.source)?.task ? 'Task moved' : 'Phase moved')
+  })
   const entries = rows.map((row) => {
     const dated = row.tasks.filter((t) => startOf(t))
     const a = dated.length ? Math.min(...dated.map((t) => day(startOf(t)))) : null
     const b = dated.length ? Math.max(...dated.map((t) => day(finishOf(t)))) + 1 : null
-    const task = row.task && board.tasks.find((t) => t.id === row.task!.id)
-    return { ...row, task, a, b }
+    return { ...row, a, b }
   })
   const conflictCount = tasks.filter((t) => conflicts(t, board.tasks).length).length
   function toggle(key: string) {
@@ -152,7 +150,17 @@ export function Gantt({
           </button>
         </div>
       </div>
-      <div className={'chart' + (links.drag ? ' linking' : '')} ref={links.chart}>
+      <div
+        className={'chart' + (links.drag ? ' linking' : preview ? ' reordering' : '')}
+        ref={links.chart}
+      >
+        {preview && (
+          <div className="drag-hint" role="status">
+            <span className="truncate">
+              {preview.position?.label || 'Move within this group · Esc to cancel'}
+            </span>
+          </div>
+        )}
         {links.drag && (
           <div role="status" className="drag-hint">
             {dragHint(links.drag)}
@@ -190,7 +198,10 @@ export function Gantt({
               drag={links.drag}
             />
           </div>
-          {entries.map(({ task: t, key, a, b, name, depth, tasks: group }) => {
+          {preview?.position && (
+            <div className="drop-line" style={{ top: (preview.position.line + 1) * rowHeight }} />
+          )}
+          {entries.map(({ task: t, key, a, b, name, depth, tasks: group }, index) => {
             const action = () => (t ? edit(t) : toggle(key))
             const risk = t && conflicts(t, board.tasks).length > 0
             const wait = t && blockers(t, board.tasks).length > 0
@@ -202,38 +213,45 @@ export function Gantt({
             return (
               <div
                 key={key}
-                className={'gantt-row ' + (t ? '' : 'summary')}
+                className={
+                  'gantt-row ' +
+                  (t ? '' : 'summary') +
+                  (preview && index >= preview.start && index < preview.end ? ' moving' : '')
+                }
                 style={{ height: rowHeight }}
               >
-                <button
-                  className="row-name"
-                  onClick={action}
-                  title={description}
-                  style={{ paddingLeft: 12 + depth * 15 }}
-                >
-                  {!t ? (
-                    hidden.has(key) ? (
-                      <Closed size={15} />
+                <div className="row-label">
+                  {grip(index)}
+                  <button
+                    className="row-name"
+                    onClick={action}
+                    title={description}
+                    style={{ paddingLeft: depth * 14 }}
+                  >
+                    {!t ? (
+                      hidden.has(key) ? (
+                        <Closed size={15} />
+                      ) : (
+                        <ChevronDown size={15} />
+                      )
+                    ) : t.status === 'done' ? (
+                      <CircleCheck size={14} color="#179979" />
+                    ) : risk ? (
+                      <TriangleAlert size={14} color="#c75023" />
                     ) : (
-                      <ChevronDown size={15} />
-                    )
-                  ) : t.status === 'done' ? (
-                    <CircleCheck size={14} color="#179979" />
-                  ) : risk ? (
-                    <TriangleAlert size={14} color="#c75023" />
-                  ) : (
-                    <i className={wait ? 'wait' : ''} />
-                  )}
-                  <span className="truncate">{name}</span>
-                  {t?.datesLocked && <LockKeyhole size={13} aria-label="Dates locked" />}
-                  {person ? (
-                    <Avatar person={person} />
-                  ) : !t ? (
-                    <small>
-                      {group.filter((k) => k.status === 'done').length}/{group.length}
-                    </small>
-                  ) : null}
-                </button>
+                      <i className={wait ? 'wait' : ''} />
+                    )}
+                    <span className="truncate">{name}</span>
+                    {t?.datesLocked && <LockKeyhole size={13} aria-label="Dates locked" />}
+                    {person ? (
+                      <Avatar person={person} />
+                    ) : !t ? (
+                      <small>
+                        {group.filter((k) => k.status === 'done').length}/{group.length}
+                      </small>
+                    ) : null}
+                  </button>
+                </div>
                 <div className="track" data-task={t?.id}>
                   {a !== null && b !== null ? (
                     <button
@@ -290,8 +308,8 @@ export function Gantt({
         <span>Date conflict</span>
       </div>
       <p>
-        Drag a bar to move it or a dot to link tasks. Right-click or tap an arrow to edit, disconnect or
-        push dates.
+        Drag a row handle to reorder tasks and phases. Drag a bar to shift dates or a dot to link tasks.
+        Right-click or tap an arrow to edit it.
       </p>
     </section>
   )

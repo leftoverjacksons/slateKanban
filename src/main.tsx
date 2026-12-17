@@ -625,6 +625,7 @@ function App({ cloud }: { cloud: CloudState }) {
             edit={(task) => open({ type: 'task', task, bulk: false })}
             report={(text) => notify({ text })}
             saveTask={saveTask}
+            saveOrder={(tasks, message) => commit({ ...board, tasks }, message)}
           />
         ) : (
           <BoardView
