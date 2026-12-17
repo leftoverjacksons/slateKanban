@@ -259,9 +259,16 @@ test('Gantt scheduling checks current grant, revision, dates and linked tasks on
   })
   assert.equal(startOnly.task.due, other.due)
   assert.equal(startOnly.dependency_conflicts[0].type, 'SS')
+  // Both finish-target links permit equality, even when the successor starts earlier.
+  await db.exec(`update slate_private.tasks set body=jsonb_set(body,'{links,0,type}',
+    case id when 'next' then '"FF"'::jsonb else '"SF"'::jsonb end) where id in ('other','next')`)
+  const aligned = await call({ ...patch, revision: 4, start: '2028-03-01', due: '2028-03-04' })
+  assert.deepEqual(aligned.dependency_conflicts, [])
+  const late = await call({ ...patch, revision: 5, start: '2028-03-02', due: '2028-03-05' })
+  assert.deepEqual(late.dependency_conflicts.map((c) => c.type).sort(), ['FF', 'SF'])
   await scope('off')
   assert.equal(await find(), undefined)
-  await assert.rejects(call({ ...patch, revision: 4 }))
+  await assert.rejects(call({ ...patch, revision: 6 }))
   const initial = await grant(true, 'mine')
   const refreshed = await rpc('refresh', { client: 'chatgpt' }, initial.refresh_token)
   assert.equal((await rpc('check', {}, refreshed.access_token)).schedule, 'mine')

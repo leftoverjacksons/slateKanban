@@ -615,11 +615,9 @@ function App({ cloud }: { cloud: CloudState }) {
             tasks={visible}
             project={scope.type === 'project'}
             edit={(task) => open({ type: 'task', task, bulk: false })}
-            reschedule={(task) =>
-              commit(
-                { ...board, tasks: board.tasks.map((t) => (t.id === task.id ? task : t)) },
-                'Dates shifted',
-              )
+            report={(text) => notify({ text })}
+            saveTask={(task, message) =>
+              commit({ ...board, tasks: board.tasks.map((t) => (t.id === task.id ? task : t)) }, message)
             }
           />
         ) : (

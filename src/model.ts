@@ -2,6 +2,8 @@ import { validLinks } from './schedule.ts'
 export type Person = { id: string; name: string; color: number; capacity?: number }
 export type Project = { id: string; name: string; color: number }
 export type ChecklistItem = { text: string; done: boolean }
+export type Endpoint = 'S' | 'F'
+export type Dependency = { id: string; type: `${Endpoint}${Endpoint}` }
 export type Task = {
   id: string
   title: string
@@ -15,7 +17,7 @@ export type Task = {
   hours?: number
   phase?: string
   order?: number
-  links?: { id: string; type: 'FS' | 'SS' }[]
+  links?: Dependency[]
   baseline?: [string, string]
   suggestedStatus?: string
   sources?: string[]

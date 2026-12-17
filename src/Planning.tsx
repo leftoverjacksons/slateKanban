@@ -25,19 +25,25 @@ import {
   weekHours,
 } from './schedule'
 import { Avatar } from './BoardView'
+import { DependencyArrows, dragHint, rowHeight, useDependencies } from './Dependencies'
 import './planning.css'
 
 type Props = { board: Board; tasks: Task[]; edit: (task: Task) => void }
-const rowHeight = 40
 const formatHours = (hours: number) => Number(hours.toFixed(1)) + 'h'
 
 export function Gantt({
   board,
   tasks,
   edit,
-  reschedule,
+  saveTask,
+  report,
   project,
-}: { reschedule: (t: Task) => void; project: boolean } & Props) {
+}: {
+  saveTask: (t: Task, message: string) => void
+  report: (message: string) => void
+  project: boolean
+} & Props) {
+  const links = useDependencies(board.tasks, saveTask, report)
   const [hidden, collapse] = useState(new Set<string>())
   const [zoom, scale] = useState(0)
   const [baseline, compare] = useState(true)
@@ -109,7 +115,7 @@ export function Gantt({
       bar.style.transform = ''
       if (delta && event.type === 'pointerup') {
         bar.addEventListener('click', (ev) => ev.stopPropagation(), { once: true })
-        reschedule(moveDates(t, delta))
+        saveTask(moveDates(t, delta), 'Dates shifted')
       }
     }
   }
@@ -145,7 +151,12 @@ export function Gantt({
           </button>
         </div>
       </div>
-      <div className="chart">
+      <div className={'chart' + (links.drag ? ' linking' : '')} ref={links.chart}>
+        {links.drag && (
+          <div role="status" className="drag-hint">
+            {dragHint(links.drag)}
+          </div>
+        )}
         <div
           className="timeline"
           style={{
@@ -170,68 +181,7 @@ export function Gantt({
             {today >= begin && today < end && (
               <i className="today" style={{ left: left(today) + '%' }} />
             )}
-            <svg
-              width="100%"
-              height="100%"
-              viewBox={'0 0 1000 ' + Math.max(1, entries.length * rowHeight)}
-              preserveAspectRatio="none"
-            >
-              <defs>
-                <marker
-                  id="tip"
-                  markerWidth="6"
-                  markerHeight="6"
-                  refX="5"
-                  refY="3"
-                  orient="auto"
-                  markerUnits="userSpaceOnUse"
-                >
-                  <path d="M0 0L6 3L0 6Z" fill="#858aa4" />
-                </marker>
-              </defs>
-              {entries.map(
-                ({ task, a }, i) =>
-                  task &&
-                  a != null &&
-                  task.links?.map((link) => {
-                    const j = entries.findIndex((r) => r.task?.id === link.id)
-                    if (j < 0) return null
-                    const origin = link.type === 'SS' ? entries[j].a : entries[j].b
-                    if (origin == null) return null
-                    const x = left(origin) * 10,
-                      x2 = left(a) * 10,
-                      y = (j + 0.5) * rowHeight,
-                      y2 = (i + 0.5) * rowHeight,
-                      mid = y + Math.sign(y2 - y) * 20
-                    return (
-                      <path
-                        key={link.id}
-                        d={
-                          'M' +
-                          x +
-                          ' ' +
-                          y +
-                          ' h' +
-                          (link.type === 'SS' ? -8 : 8) +
-                          ' V' +
-                          mid +
-                          ' H' +
-                          (x2 - 8) +
-                          ' V' +
-                          y2 +
-                          ' H' +
-                          x2
-                        }
-                        fill="none"
-                        stroke="#9498ae"
-                        strokeWidth="1.2"
-                        vectorEffect="non-scaling-stroke"
-                        markerEnd="url(#tip)"
-                      />
-                    )
-                  }),
-              )}
-            </svg>
+            <DependencyArrows entries={entries} left={left} drag={links.drag} />
           </div>
           {entries.map(({ task: t, key, a, b, name, depth, tasks: group }) => {
             const action = () => (t ? edit(t) : toggle(key))
@@ -276,7 +226,7 @@ export function Gantt({
                     </small>
                   ) : null}
                 </button>
-                <div className="track">
+                <div className="track" data-task={t?.id}>
                   {a !== null && b !== null ? (
                     <button
                       className={
@@ -305,6 +255,7 @@ export function Gantt({
                       Set dates
                     </button>
                   )}
+                  {t && a !== null && b !== null && links.dots(t, left(a), left(b))}
                   {baseline && t?.baseline && (
                     <span
                       className="baseline"
@@ -330,8 +281,8 @@ export function Gantt({
         <span>Date conflict</span>
       </div>
       <p>
-        Open a task to edit dates and dependencies. Drag a bar to shift its dates. Other tasks stay in
-        place.
+        Drag a bar to shift its dates. Drag a dot to another bar’s start or finish to link tasks. Open
+        the receiving task to change or remove the link.
       </p>
     </section>
   )

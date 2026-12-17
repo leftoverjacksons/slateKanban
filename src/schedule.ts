@@ -1,4 +1,4 @@
-import type { Task } from './model.ts'
+import type { Task, Dependency } from './model.ts'
 
 export const day = (date: string) => Date.parse(date + 'T00:00:00Z') / 86400000
 export const iso = (d: number) => new Date(d * 86400000).toISOString().slice(0, 10)
@@ -18,7 +18,7 @@ export function blockers(t: Task, tasks: Task[]) {
   if (t.status === 'done') return []
   return (t.links || []).flatMap((link) => {
     const pred = tasks.find((other) => other.id === link.id)
-    return pred && pred.status !== 'done' && !(link.type === 'SS' && pred.status === 'doing')
+    return pred && pred.status !== 'done' && !(link.type[0] === 'S' && pred.status === 'doing')
       ? [pred]
       : []
   })
@@ -26,11 +26,35 @@ export function blockers(t: Task, tasks: Task[]) {
 export function conflicts(t: Task, tasks: Task[]) {
   return (t.links || []).flatMap((link) => {
     const pred = tasks.find((other) => other.id === link.id)
-    if (!pred || !startOf(t)) return []
-    const invalid = link.type === 'SS' ? startOf(pred) > startOf(t) : finishOf(pred) >= startOf(t)
+    if (!pred || !startOf(pred) || !startOf(t)) return []
+    const from = link.type[0] === 'S' ? startOf(pred) : finishOf(pred)
+    const to = link.type[1] === 'S' ? startOf(t) : finishOf(t)
+    // Days are inclusive. A finish-to-start handoff needs the following day.
+    const invalid = link.type === 'FS' ? from >= to : from > to
     return invalid ? [pred] : []
   })
 }
+export const dependencyNames = {
+  FS: 'Finish → Start',
+  SS: 'Start → Start',
+  FF: 'Finish → Finish',
+  SF: 'Start → Finish',
+} satisfies Record<Dependency['type'], string>
+
+export function setDependency(tasks: Task[], successor: Task, link: Dependency) {
+  if (successor.id === link.id) return { error: 'Choose a different task' }
+  const links = successor.links || []
+  const previous = links.find((l) => l.id === link.id)
+  if (previous?.type === link.type) return { error: 'These endpoints are already linked' }
+  const task = {
+    ...successor,
+    links: previous ? links.map((l) => (l === previous ? link : l)) : [...links, link],
+  }
+  if (!validLinks(tasks.map((t) => (t.id === task.id ? task : t))))
+    return { error: 'That link would create a dependency cycle' }
+  return { task, message: previous ? 'Dependency updated' : 'Dependency added' }
+}
+
 export function validLinks(tasks: Task[]) {
   const lookup = new Map(tasks.map((t) => [t.id, t]))
   const visiting = new Set<string>(),
@@ -41,7 +65,13 @@ export function validLinks(tasks: Task[]) {
     visiting.add(task.id)
     for (const link of task.links || []) {
       const pred = lookup.get(link?.id)
-      if (!pred || !['FS', 'SS'].includes(link.type) || !visit(pred)) return false
+      if (
+        !pred ||
+        typeof link.type !== 'string' ||
+        !Object.hasOwn(dependencyNames, link.type) ||
+        !visit(pred)
+      )
+        return false
     }
     visiting.delete(task.id)
     finished.add(task.id)

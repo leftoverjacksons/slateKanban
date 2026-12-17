@@ -86,6 +86,8 @@
   scrollbar-width: thin;
 }
 .chart {
+  /* Leave space for handles on the first and last days. */
+  --gutter: 32px;
   max-height: calc(100dvh - 292px);
   min-height: 140px;
 }
@@ -127,6 +129,7 @@
 .time-head > div,
 .track {
   position: relative;
+  margin-inline: var(--gutter);
 }
 .time-head span {
   position: absolute;
@@ -138,8 +141,11 @@
   color: #656d85;
   font-weight: 570;
 }
+.gantt-row,
+.gantt-row .row-name {
+  box-shadow: inset 0 -1px #eef0f5;
+}
 .gantt-row {
-  border-bottom: 1px solid #eef0f5;
   font-size: 12.5px;
 }
 .row-name .avatar,
@@ -183,12 +189,13 @@
 .lines {
   position: absolute;
   top: 40px;
-  left: var(--names);
-  right: 0;
+  left: calc(var(--names) + var(--gutter));
+  right: var(--gutter);
   bottom: 0;
   pointer-events: none;
 }
 .lines svg {
+  overflow: visible;
   position: absolute;
   z-index: 1;
   left: 0;
@@ -418,5 +425,71 @@ dialog.wide form footer {
 @media (max-width: 700px) {
   dialog.wide form footer {
     bottom: -19px;
+  }
+}
+
+.link-dot {
+  position: absolute;
+  top: 7px;
+  transform: translateX(-50%);
+  z-index: 2;
+  height: 26px;
+  width: 26px;
+  opacity: 0;
+  touch-action: none;
+  border-radius: 50%;
+  cursor: crosshair;
+  transition: opacity 90ms;
+}
+.link-dot::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: white;
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 2px white;
+}
+.gantt-row:hover .link-dot,
+.track:focus-within .link-dot,
+.link-dot.aiming,
+.link-dot.snapped {
+  opacity: 1;
+}
+.link-dot:hover::after,
+.link-dot.snapped::after {
+  background: var(--accent);
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 5px #6651dc38;
+}
+.linking,
+.linking * {
+  cursor: crosshair;
+  user-select: none;
+}
+.linking .lines svg {
+  z-index: 2;
+}
+.drag-hint {
+  position: sticky;
+  top: 0;
+  left: 0;
+  height: 40px;
+  margin-bottom: -40px;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 0 10px;
+  background: #f1efff;
+  color: #4834b9;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+@media (hover: none) {
+  .link-dot {
+    opacity: 0.85;
   }
 }

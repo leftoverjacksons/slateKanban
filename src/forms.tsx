@@ -1,4 +1,4 @@
-import { conflicts, phaseName, validLinks } from './schedule'
+import { conflicts, phaseName, validLinks, dependencyNames } from './schedule'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Check,
@@ -334,13 +334,16 @@ export function TaskForm({
                   onChange={(e) =>
                     update({
                       links: task.links?.map((l) =>
-                        l === link ? { ...l, type: e.target.value === 'SS' ? 'SS' : 'FS' } : l,
+                        l === link ? { ...l, type: e.target.value as typeof link.type } : l,
                       ),
                     })
                   }
                 >
-                  <option value="FS">Finish → Start</option>
-                  <option value="SS">Start → Start</option>
+                  {Object.entries(dependencyNames).map(([key, name]) => (
+                    <option value={key} key={key}>
+                      {name}
+                    </option>
+                  ))}
                 </select>
               </div>
             ))}
