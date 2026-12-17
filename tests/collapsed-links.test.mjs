@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newTask, personal } from '../src/model.ts'
-import { outline, visibleRows, visibleDependencies } from '../src/schedule.ts'
+import { day, outline, visibleRows, visibleDependencies } from '../src/schedule.ts'
 
 const task = (id, phase, links = []) => ({
   ...newTask(personal),
@@ -94,6 +94,51 @@ test('a collapsed project hides internal lines but keeps incoming cross-project 
     projects,
   )
   assert.deepEqual(visibleDependencies(rows), [
-    { start: 0, end: 1, type: 'FS', links: [{ from: tasks[4], to: other, link: other.links[0] }] },
+    {
+      start: 0,
+      end: 1,
+      fromDay: day('2027-05-05'),
+      toDay: day('2027-05-04'),
+      type: 'FS',
+      links: [{ from: tasks[4], to: other, link: other.links[0] }],
+    },
   ])
+})
+
+test('both anchors preserve the hidden task dates for all four dependency types', () => {
+  const source = { ...task('source', 'Design / Parts'), start: '2027-05-08', due: '2027-05-11' }
+  const target = { ...task('target', 'Verify'), start: '2027-05-15', due: '2027-05-18' }
+  const items = [
+    task('early', 'Design'),
+    source,
+    target,
+    { ...task('late', 'Verify'), due: '2027-05-30' },
+  ]
+  for (const type of ['SS', 'SF', 'FS', 'FF']) {
+    target.links = [{ id: 'source', type }]
+    for (const hidden of [[], ['/Design/Parts'], ['/Design'], ['/Verify'], ['/Design', '/Verify']]) {
+      const rows = outline(items, new Set(hidden))
+      const [wire] = visibleDependencies(rows)
+      assert.equal(wire.fromDay, day(type[0] === 'S' ? '2027-05-08' : '2027-05-12'))
+      assert.equal(wire.toDay, day(type[1] === 'S' ? '2027-05-15' : '2027-05-19'))
+    }
+  }
+})
+
+test('different source or target days separate wires even between the same two collapsed phases', () => {
+  const items = [
+    task('a', 'Build'),
+    { ...task('b', 'Build'), due: '2027-05-06' },
+    task('c', 'Test', [
+      { id: 'a', type: 'SS' },
+      { id: 'b', type: 'SS' },
+    ]),
+    { ...task('d', 'Test', [{ id: 'a', type: 'SS' }]), due: '2027-05-09' },
+    task('e', 'Test', [{ id: 'b', type: 'SS' }]),
+  ]
+  const wires = visibleDependencies(outline(items, new Set(['/Build', '/Test'])))
+  assert.deepEqual(
+    wires.map((w) => w.links.length),
+    [1, 2, 1],
+  )
 })

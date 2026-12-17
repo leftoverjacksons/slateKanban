@@ -298,31 +298,51 @@
   height: 15px;
   min-width: 5px;
   border-radius: 4px;
-  background: #baaffb;
   z-index: 2;
   cursor: grab;
 }
 .track .bar:hover {
   box-shadow: 0 0 0 2px #46368766;
 }
-.track .active-bar {
+.track .active-bar,
+.legend .active-bar {
   background: var(--accent);
 }
+.track .pending,
+.legend .pending {
+  background: #baaffb;
+}
 .track .group-bar {
-  background: #464966;
-  top: 16px;
-  height: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  gap: 0;
   cursor: pointer;
   border-radius: 2px;
-  clip-path: polygon(0 0, 100% 0, 100% 100%, calc(100% - 5px) 52%, 5px 52%, 0 100%);
+  overflow: hidden;
 }
-.track .finished {
+.group-bar > span {
+  height: 100%;
+}
+.group-bar > span + span {
+  box-shadow: inset 1px 0 #ffffffd9;
+}
+.group-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #26205424;
+}
+.track .finished,
+.legend .finished {
   background: #45ba99;
 }
-.track .waiting {
+.track .waiting,
+.legend .waiting {
   background: #fac673;
 }
-.track .conflicting {
+.track .conflicting,
+.legend .conflicting {
   background: #ee8479;
 }
 .track .baseline {
@@ -341,26 +361,12 @@
   margin-top: 15px;
   color: var(--muted);
 }
-.legend span:before {
-  content: '';
+.legend i {
   display: inline-block;
-  background: #baaffb;
   width: 10px;
   height: 10px;
   border-radius: 3px;
   margin-right: 6px;
-}
-.legend span:nth-child(2):before {
-  background: var(--accent);
-}
-.legend span:nth-child(3):before {
-  background: #fac673;
-}
-.legend span:nth-child(4):before {
-  background: #45ba99;
-}
-.legend span:last-child:before {
-  background: #ee8479;
 }
 .planning p {
   font-size: 12px;

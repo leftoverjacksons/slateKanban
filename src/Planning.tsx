@@ -28,12 +28,35 @@ import {
   weekHours,
 } from './schedule'
 import { Avatar } from './BoardView'
-import { DependencyArrows, dragHint, rowHeight, useDependencies } from './Dependencies'
+import { DependencyArrows, dragHint, rowHeight, summaryHeight, useDependencies } from './Dependencies'
 import { useRowOrder } from './RowOrder'
 import './planning.css'
 
 type Props = { board: Board; tasks: Task[]; edit: (task: Task) => void }
 const formatHours = (hours: number) => Number(hours.toFixed(1)) + 'h'
+
+const barStates = [
+  ['finished', 'Done'],
+  ['active-bar', 'In progress'],
+  ['waiting', 'Waiting'],
+  ['conflicting', 'Date conflict'],
+  ['pending', 'To do'],
+] as const
+
+// Use the same display precedence on task bars and their phase summaries.
+function taskAppearance(task: Task, all: Task[]) {
+  const waiting = blockers(task, all).length > 0
+  const state = conflicts(task, all).length
+    ? 'conflicting'
+    : task.status === 'done'
+      ? 'finished'
+      : task.status === 'doing'
+        ? 'active-bar'
+        : waiting
+          ? 'waiting'
+          : 'pending'
+  return { state, waiting }
+}
 
 export function Gantt({
   board,
@@ -88,7 +111,11 @@ export function Gantt({
     const b = dated.length ? Math.max(...dated.map((t) => day(finishOf(t)))) + 1 : null
     return { ...row, a, b }
   })
-  const conflictCount = tasks.filter((t) => conflicts(t, board.tasks).length).length
+  const appearance = useMemo(
+    () => new Map(tasks.map((task) => [task.id, taskAppearance(task, board.tasks)])),
+    [tasks, board.tasks],
+  )
+  const conflictCount = tasks.filter((t) => appearance.get(t.id)?.state === 'conflicting').length
   function toggle(key: string) {
     const next = new Set(hidden)
     if (next.has(key)) next.delete(key)
@@ -123,7 +150,12 @@ export function Gantt({
       <div className="plan-head">
         <div>
           <strong>{planned.length} scheduled</strong> · {tasks.length - planned.length} undated{' '}
-          {conflictCount > 0 && <span className="risk"> · {conflictCount} date conflicts</span>}
+          {conflictCount > 0 && (
+            <span className="risk">
+              {' '}
+              · {conflictCount} date conflict{conflictCount === 1 ? '' : 's'}
+            </span>
+          )}
         </div>
         <div className="row">
           {tasks.some((t) => t.baseline) && (
@@ -203,12 +235,30 @@ export function Gantt({
           )}
           {entries.map(({ task: t, key, a, b, name, depth, tasks: group }, index) => {
             const action = () => (t ? edit(t) : toggle(key))
-            const risk = t && conflicts(t, board.tasks).length > 0
-            const wait = t && blockers(t, board.tasks).length > 0
+            const look = t && appearance.get(t.id)
+            const segments = t
+              ? []
+              : barStates
+                  .map(([state, title]) => ({
+                    state,
+                    title,
+                    count: group.filter((task) => appearance.get(task.id)?.state === state).length,
+                  }))
+                  .filter((segment) => segment.count)
+            const counts = segments
+              .map(
+                ({ title, count }) =>
+                  count +
+                  ' ' +
+                  title.toLowerCase() +
+                  (title === 'Date conflict' && count > 1 ? 's' : ''),
+              )
+              .join(' · ')
             const description =
               name +
               ' · ' +
-              (a === null || b === null ? 'Unscheduled' : label(a, true) + ' – ' + label(b - 1, true))
+              (a === null || b === null ? 'Unscheduled' : label(a, true) + ' – ' + label(b - 1, true)) +
+              (counts ? ' · ' + counts : '')
             const person = t ? board.people.find((p) => p.id === t.owner) : null
             return (
               <div
@@ -236,10 +286,10 @@ export function Gantt({
                       )
                     ) : t.status === 'done' ? (
                       <CircleCheck size={14} color="#179979" />
-                    ) : risk ? (
+                    ) : look?.state === 'conflicting' ? (
                       <TriangleAlert size={14} color="#c75023" />
                     ) : (
-                      <i className={wait ? 'wait' : ''} />
+                      <i className={look?.waiting ? 'wait' : ''} />
                     )}
                     <span className="truncate">{name}</span>
                     {t?.datesLocked && <LockKeyhole size={13} aria-label="Dates locked" />}
@@ -256,26 +306,22 @@ export function Gantt({
                   {a !== null && b !== null ? (
                     <button
                       className={
-                        'bar ' +
-                        (t?.datesLocked ? 'locked-bar ' : '') +
-                        (t
-                          ? risk
-                            ? 'conflicting'
-                            : t.status === 'done'
-                              ? 'finished'
-                              : t.status === 'doing'
-                                ? 'active-bar'
-                                : wait
-                                  ? 'waiting'
-                                  : ''
-                          : 'group-bar')
+                        'bar ' + (t?.datesLocked ? 'locked-bar ' : '') + (look?.state ?? 'group-bar')
                       }
-                      style={{ left: left(a) + '%', width: (100 * (b - a)) / span + '%' }}
+                      style={{
+                        left: left(a) + '%',
+                        width: (100 * (b - a)) / span + '%',
+                        height: t ? undefined : summaryHeight,
+                      }}
                       onPointerDown={t ? (e) => drag(e, t) : undefined}
                       onClick={action}
                       aria-label={description}
                       title={t?.datesLocked ? description + ' · Dates locked' : description}
-                    />
+                    >
+                      {segments.map(({ state, count }) => (
+                        <span key={state} className={state} style={{ flex: count }} aria-hidden="true" />
+                      ))}
+                    </button>
                   ) : (
                     <button className="link undated" onClick={action}>
                       <CalendarDays size={13} />
@@ -301,11 +347,12 @@ export function Gantt({
         </div>
       </div>
       <div className="legend">
-        <span>To do</span>
-        <span>In progress</span>
-        <span>Waiting</span>
-        <span>Done</span>
-        <span>Date conflict</span>
+        {barStates.map(([state, title]) => (
+          <span key={state}>
+            <i className={state} />
+            {title}
+          </span>
+        ))}
       </div>
       <p>
         Drag a row handle to reorder tasks and phases. Drag a bar to shift dates or a dot to link tasks.

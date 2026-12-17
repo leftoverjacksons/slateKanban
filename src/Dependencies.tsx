@@ -1,7 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Endpoint, Task } from './model'
 import { DependencyMenu, type Wire } from './DependencyMenu'
-import { dependencyNames, setDependency, visibleDependencies, type Row } from './schedule'
+import {
+  dependencyNames,
+  label as dateLabel,
+  setDependency,
+  visibleDependencies,
+  type Row,
+} from './schedule'
 
 type Anchor = { id: string; side: Endpoint }
 type Point = { x: number; y: number }
@@ -138,21 +144,51 @@ export function useDependencies(
   return { chart, drag, dots }
 }
 
-type Port = Point & { side: Endpoint }
+type Port = Point & { side: Endpoint; summary?: boolean }
+export const summaryHeight = 10
 
-// Use the gap between rows when the bar ends face away from each other.
-function route(a: Port, b: Port) {
+// Spread summary wires across the gap below the upper row. A short bend
+// closer to the top leaves room for a longer parallel path underneath.
+function summaryOffsets(entries: Entry[], wires: ReturnType<typeof visibleDependencies>) {
+  const gaps = new Map<number, { index: number; delta: number }[]>()
+  wires.forEach(({ start, end, fromDay, toDay }, index) => {
+    if (entries[start].task && entries[end].task) return
+    const upper = Math.min(start, end)
+    const paths = gaps.get(upper) ?? []
+    paths.push({ index, delta: start === upper ? toDay - fromDay : fromDay - toDay })
+    gaps.set(upper, paths)
+  })
+  const offsets = new Map<number, number>()
+  for (const paths of gaps.values()) {
+    if (paths.length < 2) continue
+    paths.sort((a, b) => a.delta - b.delta)
+    paths.forEach(({ index }, i) => offsets.set(index, (10 * i) / (paths.length - 1) - 5))
+  }
+  return offsets
+}
+
+function route(a: Port, b: Port, offset = 0) {
   const out = direction(a.side),
     into = direction(b.side)
   const start = `M${a.x} ${a.y}`
+  // A summary connects vertically at the hidden task's date. A visible task
+  // still connects horizontally at its start or finish.
+  if (a.summary || b.summary) {
+    const lane = (Math.floor(Math.min(a.y, b.y) / rowHeight) + 1) * rowHeight + offset
+    const x1 = a.summary ? a.x : a.x + out * 16
+    const x2 = b.summary ? b.x : b.x + into * 16
+    const depart = a.summary ? start : `${start} H${x1}`
+    const arrive = b.summary ? `V${b.y}` : `V${b.y} H${b.x}`
+    return { d: `${depart} V${lane} H${x2} ${arrive}`, badge: { x: (x1 + x2) / 2, y: lane } }
+  }
   if (out === into || (b.x - a.x) * out >= 28) {
     const bend =
       out !== into ? (a.x + b.x) / 2 : out < 0 ? Math.min(a.x, b.x) - 16 : Math.max(a.x, b.x) + 16
-    return { d: `${start} H${bend} V${b.y} H${b.x}`, bend }
+    return { d: `${start} H${bend} V${b.y} H${b.x}` }
   }
   const lane = a.y + (Math.sign(b.y - a.y) * rowHeight) / 2
   const bend = b.x + into * 16
-  return { d: `${start} h${out * 16} V${lane} H${bend} V${b.y} H${b.x}`, bend }
+  return { d: `${start} h${out * 16} V${lane} H${bend} V${b.y} H${b.x}` }
 }
 
 export function DependencyArrows({
@@ -178,17 +214,23 @@ export function DependencyArrows({
     observer.observe(svg.current!)
     return () => observer.disconnect()
   }, [])
-  const ports = entries.map(({ a, b }, i): Record<Endpoint, Port> | undefined => {
-    if (a === null || b === null) return
+  const wires = visibleDependencies(entries)
+  const offsets = summaryOffsets(entries, wires)
+  const xAt = (date: number) => (left(date) * width) / 100
+  function port(i: number, side: Endpoint, date?: number, other?: number): Port | undefined {
+    const { a, b, task } = entries[i] || {}
+    if (a == null || b == null) return
     const y = (i + 0.5) * rowHeight
-    const x = (left(a) * width) / 100
-    return {
-      S: { x, y, side: 'S' },
-      F: { x: Math.max(x + 5, (left(b) * width) / 100), y, side: 'F' },
+    if (!task && date !== undefined && other !== undefined) {
+      return { x: xAt(date), y: y + (Math.sign(other - i) * summaryHeight) / 2, side, summary: true }
     }
-  })
+    return { x: side === 'S' ? xAt(a) : Math.max(xAt(a) + 5, xAt(b)), y, side }
+  }
   const taskPort = ({ id, side }: Anchor) =>
-    ports[entries.findIndex((row) => row.task?.id === id)]?.[side]
+    port(
+      entries.findIndex((row) => row.task?.id === id),
+      side,
+    )
   const source = drag && taskPort(drag.source)
   const target = drag?.target && drag.target.id !== drag.source.id && taskPort(drag.target)
   let preview
@@ -219,11 +261,11 @@ export function DependencyArrows({
             </marker>
           ))}
         </defs>
-        {visibleDependencies(entries).map(({ start, end, type, links }) => {
-          const from = ports[start]?.[type[0] as Endpoint]
-          const to = ports[end]?.[type[1] as Endpoint]
+        {wires.map(({ start, end, fromDay, toDay, type, links }, index) => {
+          const from = port(start, type[0] as Endpoint, fromDay, end)
+          const to = port(end, type[1] as Endpoint, toDay, start)
           if (!from || !to) return null
-          const { d, bend } = route(from, to)
+          const { d, badge } = route(from, to, offsets.get(index))
           const show = (x: number, y: number) => open({ x, y, links })
           const active = wire?.links[0].link === links[0].link
           const push = links.some(({ link }) => link.push)
@@ -232,13 +274,13 @@ export function DependencyArrows({
               ? 'Edit dependency from ' + links[0].from.title + ' to ' + links[0].to.title
               : `Edit ${links.length} dependencies from ${entries[start].name} to ${entries[end].name}`
           return (
-            <Fragment key={`${start}-${end}-${type}`}>
+            <Fragment key={`${start}-${end}-${type}-${fromDay}-${toDay}`}>
               <g>
                 <path
                   className="wire-hit"
                   d={d}
                   stroke="transparent"
-                  strokeWidth="14"
+                  strokeWidth={offsets.has(index) ? 9 : 14}
                   role="button"
                   tabIndex={0}
                   aria-label={label}
@@ -260,7 +302,15 @@ export function DependencyArrows({
                     }
                   }}
                 >
-                  <title>{links.map(({ from, to }) => from.title + ' → ' + to.title).join('\n')}</title>
+                  <title>
+                    {links.map(({ from, to }) => from.title + ' → ' + to.title).join('\n') +
+                      '\n' +
+                      dependencyNames[type] +
+                      ' · ' +
+                      dateLabel(fromDay - Number(type[0] === 'F'), true) +
+                      ' → ' +
+                      dateLabel(toDay - Number(type[1] === 'F'), true)}
+                  </title>
                 </path>
               </g>
               <path
@@ -271,8 +321,18 @@ export function DependencyArrows({
                 strokeWidth={push ? 1.8 : 1.4}
                 markerEnd={push ? 'url(#preview-tip)' : 'url(#tip)'}
               />
-              {links.length > 1 && (
-                <g transform={`translate(${bend} ${to.y + (Math.sign(from.y - to.y) * rowHeight) / 2})`}>
+              {from.summary && (
+                <circle
+                  cx={from.x}
+                  cy={from.y}
+                  r="3.5"
+                  fill={push ? '#6651dc' : '#80849e'}
+                  stroke="white"
+                  strokeWidth="1"
+                />
+              )}
+              {badge && links.length > 1 && (
+                <g transform={`translate(${badge.x} ${badge.y})`}>
                   <circle r="8" fill={push ? '#6551b9' : '#686c88'} stroke="white" />
                   <text textAnchor="middle" y="3.5" fill="white" fontSize="10" fontWeight="600">
                     {links.length}

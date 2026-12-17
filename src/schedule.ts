@@ -247,7 +247,18 @@ export function visibleRows(full: Row[], visible: Task[], collapsed: Set<string>
 }
 
 export type TaskLink = { from: Task; to: Task; link: Dependency }
-type VisibleDependency = { start: number; end: number; type: Dependency['type']; links: TaskLink[] }
+type VisibleDependency = {
+  start: number
+  end: number
+  fromDay: number
+  toDay: number
+  type: Dependency['type']
+  links: TaskLink[]
+}
+
+// A finish is the right edge of the task's inclusive last day.
+const boundary = (task: Task, side: string) =>
+  side === 'S' ? day(startOf(task)) : day(finishOf(task)) + 1
 
 export function visibleDependencies(rows: Row[]) {
   // Rows are in outline order. Each child replaces its parent's entry, leaving
@@ -263,12 +274,14 @@ export function visibleDependencies(rows: Row[]) {
     for (const link of to.links || []) {
       const from = bars.get(link.id)
       if (!from || from.index === end) continue
-      // Identical paths would cover one another. Keep every real link editable.
-      const key = `${from.index}-${end}-${link.type}`
+      // Collapsing moves the endpoints vertically. Only bundle coincident dates.
+      const fromDay = boundary(from.task, link.type[0])
+      const toDay = boundary(to, link.type[1])
+      const key = `${from.index}-${end}-${link.type}-${fromDay}-${toDay}`
       const pair = { from: from.task, to, link }
       const wire = wires.get(key)
       if (wire) wire.links.push(pair)
-      else wires.set(key, { start: from.index, end, type: link.type, links: [pair] })
+      else wires.set(key, { start: from.index, end, fromDay, toDay, type: link.type, links: [pair] })
     }
   }
   return [...wires.values()]
