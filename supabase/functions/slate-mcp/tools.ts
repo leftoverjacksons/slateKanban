@@ -102,7 +102,7 @@ export const tools = [
   ),
   tool(
     'reschedule_task',
-    'Change one task’s Gantt start or due date when requested by the user. First call get_task. Omitted dates stay unchanged. Supply both dates to move the entire bar. Report dependency_conflicts to the user. Linked tasks never move automatically. Re-read after conflicts.',
+    'Change one task’s Gantt start or due date when requested by the user. First call get_task. Omitted dates stay unchanged. Supply both dates to move the entire bar. Automatic dependencies can push later tasks within your scheduling permissions. Locked dates stay fixed. Report shifted_tasks and dependency_conflicts. Re-read after conflicts.',
     {
       id,
       revision: int('Exact board revision from get_task'),

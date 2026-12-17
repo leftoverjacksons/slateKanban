@@ -9,6 +9,7 @@ import {
   Minus,
   Plus,
   CalendarDays,
+  LockKeyhole,
 } from 'lucide-react'
 import { colors, localDate, type Board, type Task } from './model'
 import {
@@ -97,7 +98,7 @@ export function Gantt({
     collapse(next)
   }
   function drag(e: PointerEvent<HTMLButtonElement>, t: Task) {
-    if (e.button !== 0 || e.pointerType === 'touch') return
+    if (e.button !== 0 || e.pointerType === 'touch' || t.datesLocked) return
     const bar = e.currentTarget
     const x = e.clientX,
       width = bar.parentElement!.clientWidth
@@ -181,7 +182,13 @@ export function Gantt({
             {today >= begin && today < end && (
               <i className="today" style={{ left: left(today) + '%' }} />
             )}
-            <DependencyArrows entries={entries} left={left} drag={links.drag} />
+            <DependencyArrows
+              tasks={board.tasks}
+              save={saveTask}
+              entries={entries}
+              left={left}
+              drag={links.drag}
+            />
           </div>
           {entries.map(({ task: t, key, a, b, name, depth, tasks: group }) => {
             const action = () => (t ? edit(t) : toggle(key))
@@ -218,6 +225,7 @@ export function Gantt({
                     <i className={wait ? 'wait' : ''} />
                   )}
                   <span className="truncate">{name}</span>
+                  {t?.datesLocked && <LockKeyhole size={13} aria-label="Dates locked" />}
                   {person ? (
                     <Avatar person={person} />
                   ) : !t ? (
@@ -231,6 +239,7 @@ export function Gantt({
                     <button
                       className={
                         'bar ' +
+                        (t?.datesLocked ? 'locked-bar ' : '') +
                         (t
                           ? risk
                             ? 'conflicting'
@@ -247,7 +256,7 @@ export function Gantt({
                       onPointerDown={t ? (e) => drag(e, t) : undefined}
                       onClick={action}
                       aria-label={description}
-                      title={description}
+                      title={t?.datesLocked ? description + ' · Dates locked' : description}
                     />
                   ) : (
                     <button className="link undated" onClick={action}>
@@ -281,8 +290,8 @@ export function Gantt({
         <span>Date conflict</span>
       </div>
       <p>
-        Drag a bar to shift its dates. Drag a dot to another bar’s start or finish to link tasks. Open
-        the receiving task to change or remove the link.
+        Drag a bar to move it or a dot to link tasks. Right-click or tap an arrow to edit, disconnect or
+        push dates.
       </p>
     </section>
   )

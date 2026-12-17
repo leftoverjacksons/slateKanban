@@ -273,3 +273,45 @@ test('Gantt scheduling checks current grant, revision, dates and linked tasks on
   const refreshed = await rpc('refresh', { client: 'chatgpt' }, initial.refresh_token)
   assert.equal((await rpc('check', {}, refreshed.access_token)).schedule, 'mine')
 })
+
+test('agent respects date locks, automatic links, permission boundaries and atomic history', async (t) => {
+  const { db, rpc } = await setup()
+  t.after(() => db.close())
+  const client = { client: 'claude', challenge: 'z'.repeat(43) }
+  const { code } = await rpc('authorize', { ...client, write: true, schedule: 'mine' })
+  const { access_token } = await rpc('exchange', client, code)
+  const schedule = (revision, id, due) =>
+    rpc('reschedule_task', { id, revision, due, reason: 'Supplier delay' }, access_token)
+  const read = () => rpc('read', {}, access_token)
+  const fixture = [
+    { id: 'A', due: '2028-01-02' },
+    { id: 'B', start: '2028-01-03', due: '2028-01-05', links: [{ id: 'A', type: 'FS', push: true }] },
+    { id: 'C', owner: 'other', due: '2028-01-05', links: [{ id: 'B', type: 'FF', push: true }] },
+    { id: 'D', datesLocked: true, due: '2028-01-06', links: [{ id: 'C', type: 'FS', push: true }] },
+    { id: 'E', status: 'done', due: '2028-01-06', links: [{ id: 'A', type: 'FS', push: true }] },
+  ]
+  for (const item of fixture) {
+    const task = { status: 'todo', owner: 'self', title: item.id, ...item }
+    await db.query('insert into slate_private.tasks values ($1,1,$2)', [item.id, JSON.stringify(task)])
+  }
+  const mine = await schedule(0, 'A', '2028-01-04')
+  assert.deepEqual(mine.shifted_tasks, [{ id: 'B', start: '2028-01-05', due: '2028-01-07' }])
+  assert.equal(mine.dependency_conflicts[0].successor, 'C')
+  await rpc('set_schedule', { id: (await rpc('list'))[0].id, schedule: 'team' })
+  const result = await schedule(1, 'A', '2028-01-09')
+  assert.deepEqual(result.shifted_tasks.map((t) => t.id).sort(), ['B', 'C'])
+  assert.deepEqual(result.dependency_conflicts.map((c) => c.successor).sort(), ['D', 'E'])
+  const board = await read()
+  assert.equal(board.revision, 2)
+  assert.deepEqual(
+    board.tasks.map((t) => t.due),
+    ['2028-01-09', '2028-01-12', '2028-01-12', '2028-01-06', '2028-01-06'],
+  )
+  assert.match((await schedule(2, 'D', '2028-01-19')).error, /locked/)
+  assert.match((await schedule(2, 'C', '2028-01-10')).error, /dependency/)
+  assert.deepEqual((await read()).tasks, board.tasks)
+  const history = await rpc('activity')
+  assert.equal(history.length, 2)
+  assert.equal(history[0].changes.length, 3)
+  assert.equal(history[0].changes.find((c) => c.id === 'B').before.due, '2028-01-07')
+})

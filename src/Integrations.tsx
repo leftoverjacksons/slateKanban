@@ -152,12 +152,16 @@ export function Consent({ name }: { name?: string }) {
   )
 }
 
-function reverse(board: Board, change: Change) {
-  const current = board.tasks.find((t) => t.id === change.id)
-  if (!current || !change.after || !sameTask(current, change.after)) return
-  const tasks = change.before
-    ? board.tasks.map((t) => (t.id === change.id ? change.before! : t))
-    : board.tasks.filter((t) => t.id !== change.id)
+// A single assistant reschedule can move an entire chain. Restore it as one
+// revision, and only when every affected task still matches the saved result.
+function reverse(board: Board, changes: Change[]) {
+  const originals = new Map<string, Task | null>()
+  for (const change of changes) {
+    const current = board.tasks.find((t) => t.id === change.id)
+    if (!current || !change.after || !sameTask(current, change.after)) return
+    originals.set(change.id, change.before)
+  }
+  const tasks = board.tasks.flatMap((t) => (originals.has(t.id) ? (originals.get(t.id) ?? []) : t))
   const result = { ...board, tasks }
   if (validBoard(result)) return result
 }
@@ -285,9 +289,9 @@ export function TeamPanel({
               </header>
               {e.reason && <p>{e.reason}</p>}
               {!e.changes.length && <p>Updated the workspace or card order</p>}
-              {e.changes.map((c) => {
+              {e.changes.map((c, i) => {
                 const task = board.tasks.find((t) => t.id === c.id)
-                const undo = c.after && !locked ? reverse(board, c) : undefined
+                const undo = i === 0 && c.after && !locked ? reverse(board, e.changes) : undefined
                 return (
                   <div key={c.id} className="event-row">
                     <button
@@ -315,12 +319,18 @@ export function TeamPanel({
                       <button
                         className="link"
                         onClick={() => {
-                          if (confirm('Undo this agent change to “' + c.title + '”?'))
+                          if (
+                            confirm(
+                              e.changes.length === 1
+                                ? 'Undo this agent change to “' + c.title + '”?'
+                                : 'Undo the schedule changes to all ' + e.changes.length + ' tasks?',
+                            )
+                          )
                             commit(undo, 'Agent edit undone')
                         }}
                       >
                         <RotateCcw size={13} />
-                        Undo
+                        {e.changes.length > 1 ? 'Undo all' : 'Undo'}
                       </button>
                     )}
                   </div>

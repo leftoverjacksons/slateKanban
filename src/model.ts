@@ -3,7 +3,7 @@ export type Person = { id: string; name: string; color: number; capacity?: numbe
 export type Project = { id: string; name: string; color: number }
 export type ChecklistItem = { text: string; done: boolean }
 export type Endpoint = 'S' | 'F'
-export type Dependency = { id: string; type: `${Endpoint}${Endpoint}` }
+export type Dependency = { id: string; type: `${Endpoint}${Endpoint}`; push?: boolean }
 export type Task = {
   id: string
   title: string
@@ -17,6 +17,7 @@ export type Task = {
   hours?: number
   phase?: string
   order?: number
+  datesLocked?: boolean
   links?: Dependency[]
   baseline?: [string, string]
   suggestedStatus?: string
@@ -181,6 +182,7 @@ export function validBoard(value: unknown): value is Board {
           (Array.isArray(t.baseline) && t.baseline.length === 2 && t.baseline.every(dateOK))) &&
         (t.sources === undefined || (Array.isArray(t.sources) && t.sources.every(safeSource))) &&
         (t.suggestedStatus === undefined || lanes.some((l) => l.id === t.suggestedStatus)) &&
+        (t.datesLocked === undefined || typeof t.datesLocked === 'boolean') &&
         (t.links === undefined || Array.isArray(t.links)) &&
         (t.priority === '' || priorities.includes(t.priority)) &&
         (t.cover === '' || covers.includes(t.cover)) &&

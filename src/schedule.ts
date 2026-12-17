@@ -23,17 +23,69 @@ export function blockers(t: Task, tasks: Task[]) {
       : []
   })
 }
+// Calendar days by which the receiving task would need to move, keeping its duration.
+function delay(pred: Task, task: Task, link: Dependency) {
+  if (!startOf(pred) || !startOf(task)) return 0
+  const from = link.type[0] === 'S' ? startOf(pred) : finishOf(pred)
+  const to = link.type[1] === 'S' ? startOf(task) : finishOf(task)
+  return Math.max(0, day(from) - day(to) + (link.type === 'FS' ? 1 : 0))
+}
+
 export function conflicts(t: Task, tasks: Task[]) {
   return (t.links || []).flatMap((link) => {
     const pred = tasks.find((other) => other.id === link.id)
-    if (!pred || !startOf(pred) || !startOf(t)) return []
-    const from = link.type[0] === 'S' ? startOf(pred) : finishOf(pred)
-    const to = link.type[1] === 'S' ? startOf(t) : finishOf(t)
-    // Days are inclusive. A finish-to-start handoff needs the following day.
-    const invalid = link.type === 'FS' ? from >= to : from > to
-    return invalid ? [pred] : []
+    return pred && delay(pred, t, link) ? [pred] : []
   })
 }
+
+// Run only for a user edit. Loads, imports and Undo restore the exact stored dates.
+// Resolve parents first so even a diamond of links moves each task at most once.
+export function planEdit(tasks: Task[], edit: Task) {
+  const before = new Map(tasks.map((t) => [t.id, t]))
+  const previous = before.get(edit.id)
+  const all = previous ? tasks.map((t) => (t.id === edit.id ? edit : t)) : [edit, ...tasks]
+  const lookup = new Map(all.map((t) => [t.id, t]))
+  const changed = new Set<string>()
+  const visited = new Set<string>()
+  const shifted: Task[] = []
+  const blocked: Task[] = []
+  let error = ''
+  function visit(task: Task) {
+    if (visited.has(task.id)) return
+    visited.add(task.id)
+    const old = before.get(task.id)
+    const links = task.links?.filter((l) => l.push) || []
+    let affected =
+      task === edit &&
+      (old?.start !== task.start ||
+        old?.due !== task.due ||
+        (old?.datesLocked && !task.datesLocked) ||
+        (old?.status === 'done' && task.status !== 'done') ||
+        links.some((l) => !old?.links?.some((p) => p.id === l.id && p.type === l.type && p.push)))
+    let days = 0
+    for (const link of links) {
+      const pred = lookup.get(link.id)
+      if (!pred) continue
+      visit(pred)
+      if (changed.has(link.id)) affected = true
+      days = Math.max(days, delay(lookup.get(link.id)!, task, link))
+    }
+    if (affected && days) {
+      if (task.datesLocked || task.status === 'done') blocked.push(task)
+      else if (day(finishOf(task)) + days > day('9999-12-31'))
+        error = 'This change would move a task past year 9999.'
+      else {
+        task = moveDates(task, days)
+        lookup.set(task.id, task)
+        shifted.push(task)
+      }
+    }
+    if (old?.start !== task.start || old?.due !== task.due) changed.add(task.id)
+  }
+  all.forEach(visit)
+  return { tasks: all.map((t) => lookup.get(t.id)!), shifted, blocked, error }
+}
+
 export const dependencyNames = {
   FS: 'Finish → Start',
   SS: 'Start → Start',
@@ -48,7 +100,7 @@ export function setDependency(tasks: Task[], successor: Task, link: Dependency) 
   if (previous?.type === link.type) return { error: 'These endpoints are already linked' }
   const task = {
     ...successor,
-    links: previous ? links.map((l) => (l === previous ? link : l)) : [...links, link],
+    links: previous ? links.map((l) => (l === previous ? { ...l, ...link } : l)) : [...links, link],
   }
   if (!validLinks(tasks.map((t) => (t.id === task.id ? task : t))))
     return { error: 'That link would create a dependency cycle' }
@@ -67,6 +119,7 @@ export function validLinks(tasks: Task[]) {
       const pred = lookup.get(link?.id)
       if (
         !pred ||
+        (link.push !== undefined && typeof link.push !== 'boolean') ||
         typeof link.type !== 'string' ||
         !Object.hasOwn(dependencyNames, link.type) ||
         !visit(pred)

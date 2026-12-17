@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Endpoint, Task } from './model'
+import { DependencyMenu, type Wire } from './DependencyMenu'
 import { dependencyNames, setDependency } from './schedule'
 
 type Anchor = { id: string; side: Endpoint }
@@ -21,7 +22,7 @@ function hit(chart: HTMLElement, cursor: Point) {
   const start = Math.abs(x - bar.left),
     finish = Math.abs(x - bar.right)
   const target: Anchor | undefined =
-    Math.min(start, finish) <= 28 ? { id, side: start < finish ? 'S' : 'F' } : undefined
+    Math.min(start, finish) <= 19 ? { id, side: start < finish ? 'S' : 'F' } : undefined
   return { cursor, row: id, target }
 }
 
@@ -99,7 +100,7 @@ export function useDependencies(
           className={
             'link-dot' + (selected || hovered ? ' snapped' : drag?.row === task.id ? ' aiming' : '')
           }
-          style={{ left: `calc(${edge} + ${direction(side) * 15}px)` }}
+          style={{ left: `calc(${edge} + ${direction(side) * 8}px)` }}
           aria-label={'Link ' + name}
           title={'Drag from ' + name + ' to another task'}
           onPointerDown={(e: PointerEvent<HTMLButtonElement>) => {
@@ -154,14 +155,19 @@ function route(a: Port, b: Port) {
 }
 
 export function DependencyArrows({
+  tasks,
+  save,
   entries,
   left,
   drag,
 }: {
+  tasks: Task[]
+  save: (task: Task, message: string) => void
   entries: Row[]
   left: (date: number) => number
   drag?: Drag
 }) {
+  const [wire, open] = useState<Wire>()
   const svg = useRef<SVGSVGElement>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
@@ -194,51 +200,88 @@ export function DependencyArrows({
       : `M${source.x} ${source.y} C${source.x + direction(source.side) * 45} ${source.y} ${x} ${y} ${x} ${y}`
   }
   return (
-    <svg ref={svg} width="100%" height="100%" fill="none" strokeLinejoin="round" aria-hidden="true">
-      <defs>
-        {['tip', 'preview-tip'].map((id) => (
-          <marker
-            key={id}
-            id={id}
-            markerWidth="7"
-            markerHeight="8"
-            refX="7"
-            refY="4"
-            orient="auto"
-            markerUnits="userSpaceOnUse"
-          >
-            <path d="M0 0L7 4L0 8Z" fill={id === 'tip' ? '#80849e' : '#6651dc'} />
-          </marker>
-        ))}
-      </defs>
-      {entries.map(({ task }) =>
-        task?.links?.map((link) => {
-          const from = ports.get(link.id)?.[link.type[0] as Endpoint]
-          const to = ports.get(task.id)?.[link.type[1] as Endpoint]
-          if (!from || !to) return null
-          return (
-            <path
-              key={link.id}
-              data-type={link.type}
-              d={route(from, to)}
-              stroke="#9396b0"
-              strokeWidth="1.4"
-              markerEnd="url(#tip)"
-            />
-          )
-        }),
-      )}
-      {preview && (
-        <path
-          className="link-preview"
-          d={preview}
-          stroke="#6651dc"
-          strokeWidth="2"
-          strokeDasharray={target ? undefined : '5 3'}
-          markerEnd="url(#preview-tip)"
-        />
-      )}
-    </svg>
+    <>
+      <svg ref={svg} width="100%" height="100%" fill="none" strokeLinejoin="round">
+        <defs>
+          {['tip', 'preview-tip'].map((id) => (
+            <marker
+              key={id}
+              id={id}
+              markerWidth="7"
+              markerHeight="8"
+              refX="7"
+              refY="4"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path d="M0 0L7 4L0 8Z" fill={id === 'tip' ? '#80849e' : '#6651dc'} />
+            </marker>
+          ))}
+        </defs>
+        {entries.map(({ task }) =>
+          task?.links?.map((link) => {
+            const from = ports.get(link.id)?.[link.type[0] as Endpoint]
+            const to = ports.get(task.id)?.[link.type[1] as Endpoint]
+            if (!from || !to) return null
+            const pred = tasks.find((t) => t.id === link.id)!
+            const d = route(from, to)
+            const show = (x: number, y: number) => open({ x, y, from: pred, to: task, link })
+            const active = wire?.link === link
+            return (
+              <Fragment key={link.id}>
+                <g>
+                  <path
+                    className="wire-hit"
+                    d={d}
+                    stroke="transparent"
+                    strokeWidth="14"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={'Edit dependency from ' + pred.title + ' to ' + task.title}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      show(e.clientX, e.clientY)
+                    }}
+                    onClick={(e) => show(e.clientX, e.clientY)}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' ||
+                        e.key === ' ' ||
+                        e.key === 'ContextMenu' ||
+                        (e.shiftKey && e.key === 'F10')
+                      ) {
+                        e.preventDefault()
+                        const b = e.currentTarget.getBoundingClientRect()
+                        show(b.left + b.width / 2, b.top + b.height / 2)
+                      }
+                    }}
+                  />
+                </g>
+                <path
+                  className={'wire' + (active ? ' selected' : '')}
+                  data-type={link.type}
+                  d={d}
+                  stroke={link.push ? '#8574cc' : '#9396b0'}
+                  strokeWidth={link.push ? 1.8 : 1.4}
+                  markerEnd={link.push ? 'url(#preview-tip)' : 'url(#tip)'}
+                />
+              </Fragment>
+            )
+          }),
+        )}
+        {preview && (
+          <path
+            className="link-preview"
+            d={preview}
+            stroke="#6651dc"
+            strokeWidth="2"
+            strokeDasharray={target ? undefined : '5 3'}
+            markerEnd="url(#preview-tip)"
+          />
+        )}
+      </svg>
+      {wire && <DependencyMenu wire={wire} tasks={tasks} save={save} close={() => open(undefined)} />}
+    </>
   )
 }
 

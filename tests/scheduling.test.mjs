@@ -7,6 +7,7 @@ import {
   outline,
   validLinks,
   setDependency,
+  planEdit,
   conflicts,
   blockers,
   moveDates,
@@ -90,4 +91,70 @@ test('dragging updates a single predecessor and rejects repeated, circular or br
   const added = setDependency([...tasks, additional], next, { id: 'other', type: 'SF' })
   assert.deepEqual(added.task.links, [...next.links, { id: 'other', type: 'SF' }])
   assert.ok(validBoard({ ...exampleBoard(), tasks: [first, additional, added.task] }))
+})
+
+const auto = (id, type = 'FS') => ({ id, type, push: true })
+test('automatic links consume slack and move a chain once, regardless of task order', () => {
+  const a = { ...first, id: 'a' }
+  const b = { ...next, id: 'b', links: [auto('a')] }
+  const c = {
+    ...next,
+    id: 'c',
+    links: [auto('b'), auto('a', 'SS')],
+    start: '2026-03-11',
+    due: '2026-03-15',
+    baseline: ['2026-03-11', '2026-03-15'],
+  }
+  const other = { ...next, id: 'other', links: [{ id: 'a', type: 'SS' }] }
+  const tasks = [c, b, other, a]
+  assert.equal(planEdit(tasks, moveDates(a, 2)).shifted.length, 0)
+  const plan = planEdit(tasks, moveDates(a, 5))
+  assert.deepEqual(
+    plan.shifted.map((t) => t.id),
+    ['b', 'c'],
+  )
+  assert.deepEqual(
+    plan.tasks.map((t) => t.start),
+    ['2026-03-14', '2026-03-12', other.start, '2026-03-07'],
+  )
+  assert.equal(plan.tasks[0].due, '2026-03-18')
+  assert.deepEqual(plan.tasks[0].baseline, c.baseline)
+  assert.equal(planEdit(plan.tasks, a).shifted.length, 0)
+  assert.equal(planEdit(plan.tasks, { ...plan.tasks[1], links: [] }).shifted.length, 0)
+  assert.equal(b.start, next.start)
+})
+test('date locks, completed tasks and undated tasks stop automatic movement', () => {
+  const b = { ...next, datesLocked: true, links: [auto(first.id)] }
+  const c = { ...next, id: 'c', links: [auto(b.id)], start: '2026-03-11', due: '2026-03-11' }
+  const moved = moveDates(first, 6)
+  const plan = planEdit([first, b, c], moved)
+  assert.deepEqual(plan.blocked, [b])
+  assert.equal(plan.shifted.length, 0)
+  const unlocked = planEdit(plan.tasks, { ...b, datesLocked: false })
+  assert.equal(unlocked.shifted.length, 2)
+  assert.equal(planEdit([first, { ...b, status: 'done', datesLocked: false }], moved).shifted.length, 0)
+  assert.equal(
+    planEdit([first, { ...b, start: '', due: '', datesLocked: false }], moved).shifted.length,
+    0,
+  )
+})
+test('enabling a push uses the correct endpoints, preserves link mode and does not touch unrelated dates', () => {
+  for (const [type, start] of Object.entries({
+    FS: '2026-03-07',
+    SS: '2026-03-02',
+    FF: '2026-03-05',
+    SF: '2026-03-01',
+  })) {
+    const early = { ...next, start: '2026-02-21', due: '2026-02-22', links: [{ id: first.id, type }] }
+    const updated = { ...early, links: [auto(first.id, type)] }
+    const other = { ...updated, id: 'unrelated' }
+    const plan = planEdit([first, early, other], updated)
+    assert.equal(plan.tasks[1].start, start)
+    assert.equal(plan.tasks[2], other)
+    const relink = setDependency(plan.tasks, plan.tasks[1], {
+      id: first.id,
+      type: type === 'FS' ? 'SS' : 'FS',
+    })
+    assert.equal(relink.task.links[0].push, true)
+  }
 })

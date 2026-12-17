@@ -87,7 +87,7 @@
 }
 .chart {
   /* Leave space for handles on the first and last days. */
-  --gutter: 32px;
+  --gutter: 22px;
   max-height: calc(100dvh - 292px);
   min-height: 140px;
 }
@@ -430,11 +430,11 @@ dialog.wide form footer {
 
 .link-dot {
   position: absolute;
-  top: 7px;
+  top: 9px;
   transform: translateX(-50%);
   z-index: 2;
-  height: 26px;
-  width: 26px;
+  height: 22px;
+  width: 16px;
   opacity: 0;
   touch-action: none;
   border-radius: 50%;
@@ -443,15 +443,16 @@ dialog.wide form footer {
 }
 .link-dot::after {
   content: '';
-  width: 8px;
-  height: 8px;
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: white;
-  border: 2px solid var(--accent);
-  box-shadow: 0 0 0 2px white;
+  background: #fafaff;
+  border: 1.25px solid #8678ca;
 }
-.gantt-row:hover .link-dot,
+.track:has(.bar:hover) .link-dot,
 .track:focus-within .link-dot,
+.link-dot:hover,
 .link-dot.aiming,
 .link-dot.snapped {
   opacity: 1;
@@ -459,9 +460,7 @@ dialog.wide form footer {
 .link-dot:hover::after,
 .link-dot.snapped::after {
   background: var(--accent);
-  box-shadow:
-    0 0 0 2px white,
-    0 0 0 5px #6651dc38;
+  box-shadow: 0 0 0 3px #6651dc25;
 }
 .linking,
 .linking * {
@@ -490,6 +489,111 @@ dialog.wide form footer {
 }
 @media (hover: none) {
   .link-dot {
-    opacity: 0.85;
+    opacity: 0.7;
   }
+}
+.track .locked-bar {
+  cursor: pointer;
+}
+.wire-hit {
+  pointer-events: stroke;
+  cursor: pointer;
+  outline: none;
+}
+.linking .wire-hit {
+  pointer-events: none;
+}
+.lines g:has(.wire-hit:is(:hover, :focus-visible)) + .wire,
+.wire.selected {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  marker-end: url(#preview-tip);
+}
+dialog.wire-menu {
+  position: fixed;
+  margin: 0;
+  width: min(315px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow:
+    0 9px 30px #27234d26,
+    0 2px 7px #27234d13;
+}
+.wire-menu::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+.wire-menu section {
+  display: grid;
+  gap: 13px;
+  padding: 16px;
+}
+.wire-menu header {
+  margin: 0;
+}
+.wire-menu .icon {
+  width: 24px;
+  height: 24px;
+}
+.wire-tasks {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #524398;
+  background: #f4f2ff;
+  padding: 9px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.wire-tasks span {
+  flex: 1;
+}
+.schedule-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.schedule-check input {
+  accent-color: var(--accent);
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.wire-menu small {
+  font-size: 12px;
+  color: var(--muted);
+  margin: -8px 0 0 22px;
+  line-height: 1.45;
+}
+.wire-menu footer {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.dependency-field {
+  background: #f8f8fb;
+  border-radius: 8px;
+  padding: 9px;
+}
+.dependency-field .schedule-check {
+  margin: 6px 0 0 5px;
+  font-size: 12px;
+}
+
+.wire-menu select {
+  appearance: auto;
+}
+.schedule-check:has(input:checked) {
+  color: #4936ac;
+}
+input[type='date']:disabled {
+  background: #f6f7fb;
+  color: var(--muted);
+  cursor: not-allowed;
 }

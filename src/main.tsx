@@ -44,6 +44,7 @@ import {
   type Scope,
   type Task,
 } from './model'
+import { planEdit } from './schedule'
 import { exampleBoard } from './sample'
 import { EntityForm, Select, Settings, TaskForm } from './forms'
 import { Avatar, BoardView } from './BoardView'
@@ -209,6 +210,13 @@ function App({ cloud }: { cloud: CloudState }) {
     if (team) cloud.save(next)
     close()
     notify(text ? { text, undo: board } : undefined)
+  }
+  function saveTask(task: Task, message: string) {
+    const plan = planEdit(board.tasks, task)
+    if (plan.error) return notify({ text: plan.error })
+    if (plan.shifted.length) message += ' · ' + plan.shifted.length + ' pushed later'
+    if (plan.blocked.length) message += ' · ' + plan.blocked.length + ' fixed date conflicts'
+    commit({ ...board, tasks: plan.tasks }, message)
   }
   function matches(t: Task) {
     const q = query.trim().toLowerCase()
@@ -616,9 +624,7 @@ function App({ cloud }: { cloud: CloudState }) {
             project={scope.type === 'project'}
             edit={(task) => open({ type: 'task', task, bulk: false })}
             report={(text) => notify({ text })}
-            saveTask={(task, message) =>
-              commit({ ...board, tasks: board.tasks.map((t) => (t.id === task.id ? task : t)) }, message)
-            }
+            saveTask={saveTask}
           />
         ) : (
           <BoardView
@@ -668,21 +674,17 @@ function App({ cloud }: { cloud: CloudState }) {
           }
           save={(tasks) => {
             const editing = board.tasks.some((t) => t.id === modal.task.id)
-            const next = editing
-              ? board.tasks.map((t) => (t.id === modal.task.id ? tasks[0] : t))
-              : [...tasks, ...board.tasks]
             const hidden = !inScope(tasks[0], scope)
             if (!hidden && !matches(tasks[0])) reset()
-            commit(
-              { ...board, tasks: next },
-              hidden
-                ? 'Saved outside this view. Find it in All tasks'
-                : editing
-                  ? 'Task updated'
-                  : tasks.length === 1
-                    ? 'Task added'
-                    : tasks.length + ' tasks added',
-            )
+            const message = hidden
+              ? 'Saved outside this view. Find it in All tasks'
+              : editing
+                ? 'Task updated'
+                : tasks.length === 1
+                  ? 'Task added'
+                  : tasks.length + ' tasks added'
+            if (tasks.length === 1) saveTask(tasks[0], message)
+            else commit({ ...board, tasks: [...tasks, ...board.tasks] }, message)
           }}
         />
       )}

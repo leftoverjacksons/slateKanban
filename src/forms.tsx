@@ -1,4 +1,4 @@
-import { conflicts, phaseName, validLinks, dependencyNames } from './schedule'
+import { conflicts, phaseName, validLinks, dependencyNames, planEdit } from './schedule'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Check,
@@ -118,7 +118,8 @@ export function TaskForm({
     (task.project && !board.projects.some((p) => p.id === task.project))
   const update = (patch: Partial<Task>) => set({ ...task, ...patch })
   const valid = validLinks([...board.tasks.filter((t) => t.id !== task.id), task])
-  const clashes = conflicts(task, board.tasks)
+  const plan = valid && !many ? planEdit(board.tasks, task) : undefined
+  const clashes = conflicts(plan?.tasks.find((t) => t.id === task.id) || task, board.tasks)
   const titles = many ? splitTasks(task.title) : [task.title.trim()].filter(Boolean)
   const checklist = () =>
     item.trim() ? [...task.checklist, { text: item.trim(), done: false }] : task.checklist
@@ -131,7 +132,7 @@ export function TaskForm({
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (stale || missing || !titles.length || !valid) return
+          if (stale || missing || !titles.length || !valid || plan?.error) return
           save(
             titles.map((title, i) => ({
               ...task,
@@ -242,6 +243,7 @@ export function TaskForm({
           <label>
             Start date
             <input
+              disabled={!!task.datesLocked}
               type="date"
               min="1000-01-01"
               max="9999-12-31"
@@ -252,6 +254,7 @@ export function TaskForm({
           <label>
             Due date
             <input
+              disabled={!!task.datesLocked}
               type="date"
               max="9999-12-31"
               min={task.start || '1000-01-01'}
@@ -291,6 +294,14 @@ export function TaskForm({
             </datalist>
           </label>
         </div>
+        <label className="schedule-check">
+          <input
+            type="checkbox"
+            checked={!!task.datesLocked}
+            onChange={(e) => update({ datesLocked: e.target.checked })}
+          />
+          Lock task dates
+        </label>
         {task.baseline && <small>Original dates · {task.baseline.join(' – ')}</small>}
         {!many && (
           <div className="deps">
@@ -314,46 +325,69 @@ export function TaskForm({
                 ))}
             </Select>
             {task.links?.map((link) => (
-              <div className="row" key={link.id}>
-                <button
-                  type="button"
-                  className="icon"
-                  aria-label="Remove dependency"
-                  onClick={() => update({ links: task.links?.filter((l) => l !== link) })}
-                >
-                  <X size={14} />
-                </button>
-                <span>
-                  {board.tasks.find((t) => t.id === link.id)
-                    ? phaseName(board.tasks.find((t) => t.id === link.id)!)
-                    : 'Removed task'}
-                </span>
-                <select
-                  aria-label="Dependency type"
-                  value={link.type}
-                  onChange={(e) =>
-                    update({
-                      links: task.links?.map((l) =>
-                        l === link ? { ...l, type: e.target.value as typeof link.type } : l,
-                      ),
-                    })
-                  }
-                >
-                  {Object.entries(dependencyNames).map(([key, name]) => (
-                    <option value={key} key={key}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
+              <div className="dependency-field" key={link.id}>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="icon"
+                    aria-label="Remove dependency"
+                    onClick={() => update({ links: task.links?.filter((l) => l !== link) })}
+                  >
+                    <X size={14} />
+                  </button>
+                  <span>
+                    {board.tasks.find((t) => t.id === link.id)
+                      ? phaseName(board.tasks.find((t) => t.id === link.id)!)
+                      : 'Removed task'}
+                  </span>
+                  <select
+                    aria-label="Dependency type"
+                    value={link.type}
+                    onChange={(e) =>
+                      update({
+                        links: task.links?.map((l) =>
+                          l === link ? { ...l, type: e.target.value as typeof link.type } : l,
+                        ),
+                      })
+                    }
+                  >
+                    {Object.entries(dependencyNames).map(([key, name]) => (
+                      <option value={key} key={key}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <label className="schedule-check">
+                  <input
+                    type="checkbox"
+                    checked={!!link.push}
+                    onChange={(e) =>
+                      update({
+                        links: task.links?.map((l) =>
+                          l === link ? { ...l, push: e.target.checked } : l,
+                        ),
+                      })
+                    }
+                  />
+                  Push this task later if needed
+                </label>
               </div>
             ))}
+            {!!plan?.shifted.length && (
+              <small>
+                Saving moves {plan.shifted.length} {plan.shifted.length === 1 ? 'task' : 'tasks'} later
+                and keeps the duration of each.
+              </small>
+            )}
+            {plan?.error && <p role="alert">{plan.error}</p>}
             {!valid && (
               <p role="alert">This would create a dependency cycle. Remove the circular link to save.</p>
             )}
             {!!clashes.length && (
               <p role="alert">
-                Check the dates against {clashes.map((t) => t.title).join(', ')}. Saving will leave the
-                other tasks in place.
+                Check the dates against {clashes.map((t) => t.title).join(', ')}. This dependency will
+                still have a date conflict.
               </p>
             )}
           </div>
